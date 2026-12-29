@@ -707,8 +707,7 @@ extension Settings {
     ]
 
     private static var translationSettings: [Setting] {
-        let used = AppSettings.translation.charactersUsedThisMonth
-        let usageText = "Used about \(used.formatted()) characters this month. Google's free tier is 500,000 characters a month. Translated pages are cached, so re-reading doesn't use quota."
+        let usageText = AppSettings.translation.quotaSummaryText
         return [
             .init(value: .group(.init(
                 footer: "Shows a translate button on reader pages. Tap it to overlay translated text, tap again or tap the overlay to see the original.",

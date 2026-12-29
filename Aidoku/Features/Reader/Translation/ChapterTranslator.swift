@@ -90,7 +90,11 @@ final class ChapterTranslationController: NSObject {
         }
         let uncached = Self.uncachedCount(targets)
         if uncached == 0 {
-            showAlert(presenter, message: "Every page in this chapter is already translated (cached).")
+            showAlert(
+                presenter,
+                message: "Every page in this chapter is already translated (cached).\n\n"
+                    + AppSettings.translation.quotaSummaryText
+            )
             return
         }
         if confirmLarge, uncached > Self.confirmThreshold {
@@ -99,7 +103,8 @@ final class ChapterTranslationController: NSObject {
                 title: "Translate Chapter?",
                 message: "\(targets.count) pages, \(uncached) not cached yet. "
                     + "Rough estimate up to ~\(estimate) characters of quota. "
-                    + "Cached pages are free and instant.",
+                    + "Cached pages are free and instant.\n\n"
+                    + AppSettings.translation.quotaSummaryText,
                 preferredStyle: .alert
             )
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
@@ -118,6 +123,7 @@ final class ChapterTranslationController: NSObject {
 
     private func run(pages: [Page], sourceKey: String?, presenter: UIViewController) {
         isRunning = true
+        let usageAtStart = AppSettings.translation.charactersUsedForQuota
         showPill(in: presenter.view, total: pages.count)
         task = Task { [weak self] in
             var summary = Summary()
@@ -176,7 +182,12 @@ final class ChapterTranslationController: NSObject {
             self.hidePill()
             // reader already closed (cancel on close): don't pop an alert over the library
             if summary.cancelled, presenter.view.window == nil { return }
-            self.showSummary(summary, total: pages.count, presenter: presenter)
+            self.showSummary(
+                summary,
+                total: pages.count,
+                charactersUsed: max(0, AppSettings.translation.charactersUsedForQuota - usageAtStart),
+                presenter: presenter
+            )
         }
     }
 
@@ -268,7 +279,12 @@ final class ChapterTranslationController: NSObject {
 
     // MARK: - Alerts
 
-    private func showSummary(_ summary: Summary, total: Int, presenter: UIViewController) {
+    private func showSummary(
+        _ summary: Summary,
+        total: Int,
+        charactersUsed: Int,
+        presenter: UIViewController
+    ) {
         var parts = ["\(summary.translated) translated"]
         if summary.cached > 0 { parts.append("\(summary.cached) already cached") }
         if summary.skipped > 0 { parts.append("\(summary.skipped) skipped (no text)") }
@@ -280,6 +296,8 @@ final class ChapterTranslationController: NSObject {
         if let fatalMessage = summary.fatalMessage {
             message += "\n" + fatalMessage
         }
+        message += "\n\nUsed about \(charactersUsed.formatted()) characters. "
+            + AppSettings.translation.quotaSummaryText
         showAlert(presenter, message: message)
     }
 
