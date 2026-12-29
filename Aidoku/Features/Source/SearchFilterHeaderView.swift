@@ -19,6 +19,7 @@ struct SearchFilterHeaderView: View {
     var onFilterButtonClick: (() -> Void)?
 
     @State private var error: Error?
+    @State private var lastSourceValue: String?
 
     var body: some View {
         Group {
@@ -43,18 +44,17 @@ struct SearchFilterHeaderView: View {
                 ProgressView().progressViewStyle(.circular)
             }
         }
-        .onChange(of: enabledFilters) { oldValue, newValue in
+        .onChange(of: enabledFilters) { newValue in
             // sumidoku shows the picked server source's own filters,
             // so reload the list when the source picker changes
-            let sourceValue = { (filters: [FilterValue]) -> String? in
-                for filter in filters {
-                    if case let .select(id, value) = filter, id == "source" {
-                        return value
-                    }
+            var sourceValue: String?
+            for filter in newValue {
+                if case let .select(id, value) = filter, id == "source" {
+                    sourceValue = value
                 }
-                return nil
             }
-            if sourceValue(oldValue) != sourceValue(newValue) {
+            if sourceValue != lastSourceValue {
+                lastSourceValue = sourceValue
                 NotificationCenter.default.post(name: .init("refresh-filters"), object: nil)
             }
         }
