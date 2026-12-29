@@ -57,6 +57,7 @@ actor SumidokuSourceRunner: Runner {
     // last source picked in search, so the filter list can show
     // that source's own filters
     private var selectedSearchSource: String?
+    var trackedSettings: [String: TrackedSetting] = [:]
 
     init(sourceKey: String, name: String, server: String) {
         self.sourceKey = sourceKey
@@ -278,7 +279,26 @@ actor SumidokuSourceRunner: Runner {
                 perSource[index] = components
             }
         }
-        return .init(components: perSource.compactMap { $0 }.flatMap { $0 })
+        var components: [HomeComponent] = []
+        if let serverUrl = try? helper.getConfiguredServer() {
+            components.append(.init(
+                title: "Sumidoku",
+                value: .links([
+                    .init(
+                        title: "Server Settings",
+                        subtitle: "Downloads, library updates, backups",
+                        value: .url(URL(string: "settings", relativeTo: serverUrl)?.absoluteString ?? serverUrl.absoluteString)
+                    ),
+                    .init(
+                        title: "Open Sumidoku",
+                        subtitle: serverUrl.host ?? serverUrl.absoluteString,
+                        value: .url(serverUrl.absoluteString)
+                    )
+                ])
+            ))
+        }
+        components.append(contentsOf: perSource.compactMap { $0 }.flatMap { $0 })
+        return .init(components: components)
     }
 
     func getListingHome(listing: AidokuRunner.Listing) async throws -> Home? {
@@ -811,6 +831,13 @@ actor SumidokuSourceRunner: Runner {
             )
         ]
 
+        // sumidoku's own settings: global server page plus a page
+        // per installed source, written back on change
+        if let serverPage = await globalSettingsPage() {
+            settings.append(serverPage)
+        }
+        settings.append(contentsOf: await sourceSettingsPages())
+
         let isLoggedIn = UserDefaults.standard.value(forKey: "\(sourceKey).login") != nil
         var shouldShowLogin = isLoggedIn
         if !shouldShowLogin, let serverUrl = try? helper.getConfiguredServer() {
@@ -852,8 +879,18 @@ actor SumidokuSourceRunner: Runner {
 
     func handleNotification(notification: String) async throws {
         switch notification {
+            case "server_setting":
+                await pushServerSettings()
+
             case "login":
-                let isLoggedIn = UserDefaults.standard.value(forKey: "\(sourceKey).login") != nil
+                // sumidoku's own settings: global server page plus a page
+        // per installed source, written back on change
+        if let serverPage = await globalSettingsPage() {
+            settings.append(serverPage)
+        }
+        settings.append(contentsOf: await sourceSettingsPages())
+
+        let isLoggedIn = UserDefaults.standard.value(forKey: "\(sourceKey).login") != nil
                 if !isLoggedIn {
                     UserDefaults.standard.removeObject(forKey: "\(sourceKey).token")
                 }
