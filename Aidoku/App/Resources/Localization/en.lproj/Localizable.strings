@@ -330,6 +330,17 @@
 "SUWAYOMI_TAGLINE" = "Manga reader server";
 "SUWAYOMI_INFO" = "Suwayomi is a self-hosted manga reader server that runs extensions built for Mihon (Tachiyomi). You will need a Suwayomi server set up and running in order to use this source.";
 "SUWAYOMI_SETUP" = "Suwayomi Setup";
+"SUMIDOKU" = "Sumidoku";
+"SUMIDOKU_TAGLINE" = "Self-hosted manga server";
+"SUMIDOKU_INFO" = "Sumidoku is a self-hosted manga server that runs Aidoku sources and downloads chapters for you. You will need a Sumidoku server set up and running in order to use this source.";
+"SUMIDOKU_SETUP" = "Sumidoku Setup";
+"SUMIDOKU_API_KEY_INFO" = "Optional. Only needed if your server has auth enabled and you would rather use an API key than log in.";
+"SUMIDOKU_ADD_TO_LIBRARY" = "Add to Library on Open";
+"SUMIDOKU_ADD_TO_LIBRARY_INFO" = "Opening a series adds it to your Sumidoku library so new chapters get downloaded.";
+"SUMIDOKU_PROGRESS_WRITE_BACK" = "Sync Reading Progress";
+"SUMIDOKU_PROGRESS_WRITE_BACK_INFO" = "Send your page progress back to the Sumidoku server while reading.";
+"ALL_SOURCES" = "All sources";
+"SOURCE" = "Source";
 "STATUS_LICENSED" = "Licensed";
 "STATUS_PUBLISHING_FINISHED" = "Publishing Finished";
 "AUTHOR_NAME" = "Author name";
