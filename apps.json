@@ -25,7 +25,17 @@
       "screenshots": [],
       "subtitle": "Aidoku with a built-in Sumidoku source",
       "tintColor": "ff375f",
-      "versions": []
+      "versions": [
+        {
+          "version": "0.9.1",
+          "buildVersion": "1023",
+          "date": "2026-12-29",
+          "localizedDescription": "Aidoku with a built-in Sumidoku source.",
+          "downloadURL": "https://github.com/jsugijoto/Aidoku/releases/download/v0.9.1-sumidoku.1023/AidokuPlus-v0.9.1-sumidoku.1023.ipa",
+          "size": 14916878,
+          "minOSVersion": "15.0"
+        }
+      ]
     }
   ],
   "description": "Personal Aidoku fork with native Sumidoku support: one listing tab per server source, source-picker search, tap-to-add to your Sumidoku library, and progress sync.",
