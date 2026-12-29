@@ -70,7 +70,7 @@ enum PageTranslator {
         let translated = try await translateTexts(texts)
         settings.recordUsage(characters: texts.reduce(0) { $0 + $1.count })
 
-        let result = zip(translatable, translated).compactMap { block, translation in
+        let result: [TranslatedTextBlock] = zip(translatable, translated).compactMap { block, translation in
             let trimmed = translation.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             return TranslatedTextBlock(
