@@ -31,46 +31,33 @@ actor MangaManager {
         readingHistory: [String: (page: Int, date: Int)],
         sortAscending: Bool
     ) -> AidokuRunner.Chapter? {
-        let resumeLastOpened = AppSettings.library.resumeLastOpenedChapter.get()
-
-        // 1. Resume Reading: Find the most recently read chapter that isn't
-        // completed, unless the "resume last opened" option is enabled.
-        var selectedChapter: AidokuRunner.Chapter?
-        var selectedDate: Int = -1
-
-        for chapter in chapters {
-            guard
-                let history = readingHistory[chapter.id],
-                resumeLastOpened || history.page != -1,
-                history.date > selectedDate
-            else { continue }
-
-            if chapter.locked {
-                let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
-                let isDownloaded = DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
-                guard isDownloaded else { continue }
-            }
-
-            selectedDate = history.date
-            selectedChapter = chapter
+        // smarter continue: resume in-progress unless a later chapter
+        // is already read, otherwise first unread by chapter number,
+        // skipping split parts covered by a read combined chapter
+        // (and vice versa). see ChapterReadLogic.
+        let entries = chapters.map {
+            ChapterReadLogic.Entry(
+                key: $0.id,
+                number: $0.chapterNumber,
+                volume: $0.volumeNumber,
+                locked: $0.locked
+            )
         }
-
-        if let selectedChapter {
-            return selectedChapter
+        let nextKey = ChapterReadLogic.nextChapterKey(
+            entries: entries,
+            readingHistory: readingHistory,
+            displayAscending: sortAscending,
+            resumeLastOpened: AppSettings.library.resumeLastOpenedChapter.get()
+        ) { entry in
+            guard entry.locked else { return true }
+            let identifier = ChapterIdentifier(
+                sourceKey: manga.sourceKey,
+                mangaKey: manga.key,
+                chapterKey: entry.key
+            )
+            return DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
         }
-
-        // 2. Fallback: Find first uncompleted chapter in sort order (Start Reading)
-        let sorted = sortAscending ? chapters : chapters.reversed()
-
-        return sorted.first(where: { chapter in
-            let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
-            let isDownloaded = DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
-            let isUnlocked = !chapter.locked || isDownloaded
-            let history = readingHistory[chapter.id]
-            let isCompleted = history?.page ?? 0 == -1
-
-            return isUnlocked && !isCompleted
-        })
+        return chapters.first { $0.id == nextKey }
     }
 
     /// Fetches the stored chapters for a manga in the user's sort order, along with the next chapter to read.

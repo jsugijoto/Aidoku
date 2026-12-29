@@ -309,6 +309,7 @@ struct SumidokuChapter: Decodable, Sendable {
     let url: String?
     let language: String?
     let locked: Bool?
+    let isRead: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -320,6 +321,7 @@ struct SumidokuChapter: Decodable, Sendable {
         case url
         case language
         case locked
+        case isRead
     }
 
     func intoChapter() -> AidokuRunner.Chapter {

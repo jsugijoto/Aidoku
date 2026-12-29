@@ -77,6 +77,26 @@ extension HistoryManager {
         date: Date = Date(),
         skipTracker: Tracker? = nil
     ) async {
+        // expand split/combined chapters: reading combined ch3 also
+        // marks 3.1/3.2, reading all parts marks ch3 (ChapterReadLogic)
+        let storedChapters = await CoreDataManager.shared.container.performBackgroundTask { context in
+            CoreDataManager.shared.getChapters(mangaId: mangaId, context: context)
+                .map { $0.toNewChapter() }
+        }
+        var allChapters = storedChapters
+        for chapter in chapters where !allChapters.contains(where: { $0.key == chapter.key }) {
+            allChapters.append(chapter)
+        }
+        let history = await CoreDataManager.shared.getReadingHistory(mangaId: mangaId)
+        let alreadyRead = Set(history.filter { $0.value.page == -1 }.map(\.key))
+        let expandedKeys = ChapterReadLogic.expandedReadKeys(
+            readKeys: alreadyRead.union(chapters.map(\.key)),
+            all: allChapters.map {
+                .init(key: $0.key, number: $0.chapterNumber, volume: $0.volumeNumber, locked: $0.locked)
+            }
+        )
+        let chapters = allChapters.filter { expandedKeys.contains($0.key) && !alreadyRead.contains($0.key) }
+
         // mark each manga as read
         let success = await CoreDataManager.shared.container.performBackgroundTask { context in
             // mark chapters as read

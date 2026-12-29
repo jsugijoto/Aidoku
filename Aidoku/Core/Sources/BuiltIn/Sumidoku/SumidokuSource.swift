@@ -719,6 +719,7 @@ actor SumidokuSourceRunner: Runner {
             }
             return .init(content: .url(url: url, context: [
                 "chapterId": "\(chapterId)",
+                "mangaKey": manga.key,
                 "pageIndex": "\(index)",
                 "pageTotal": "\(total)"
             ]))
@@ -742,12 +743,22 @@ actor SumidokuSourceRunner: Runner {
                 let isRead: Bool
             }
             let helper = helper
+            let mangaKey = context["mangaKey"]
             Task {
                 _ = try? await helper.requestData(
                     path: "api/v1/chapter/\(chapterId)",
                     method: "PATCH",
                     body: ProgressBody(lastPageRead: index, isRead: index == total - 1)
                 )
+                // finishing a chapter also marks split parts it covers
+                // (or the combined chapter when all parts are read) on
+                // the server, so its unread counts agree with the app
+                if index == total - 1, let mangaKey {
+                    await self.markCoveredChaptersRead(
+                        mangaKey: mangaKey,
+                        finishedChapterId: chapterId
+                    )
+                }
             }
         }
 
@@ -756,6 +767,42 @@ actor SumidokuSourceRunner: Runner {
         helper.authorize(request: &request)
         request.setValue("image/*", forHTTPHeaderField: "Accept")
         return request
+    }
+
+    /// After finishing a chapter, mark split parts it covers (or the
+    /// combined chapter once all parts are read) read on the server.
+    private func markCoveredChaptersRead(mangaKey: String, finishedChapterId: String) async {
+        struct ReadBody: Encodable, Sendable {
+            let isRead: Bool
+        }
+        do {
+            let mangaId = try await resolveMangaId(key: mangaKey)
+            let chapters: [SumidokuChapter] = try await helper.request(
+                path: "api/v1/manga/\(mangaId)/chapters"
+            )
+            let entries = chapters.map {
+                ChapterReadLogic.Entry(
+                    key: "\($0.id)",
+                    number: $0.chapterNumber,
+                    volume: $0.volumeNumber,
+                    locked: $0.locked ?? false
+                )
+            }
+            let alreadyRead = Set(chapters.filter { $0.isRead == true }.map { "\($0.id)" })
+            let expanded = ChapterReadLogic.expandedReadKeys(
+                readKeys: alreadyRead.union([finishedChapterId]),
+                all: entries
+            )
+            for chapterId in expanded.subtracting(alreadyRead).subtracting([finishedChapterId]) {
+                _ = try? await helper.requestData(
+                    path: "api/v1/chapter/\(chapterId)",
+                    method: "PATCH",
+                    body: ReadBody(isRead: true)
+                )
+            }
+        } catch {
+            // best effort, same as progress write-back
+        }
     }
 
     func getSettings() async throws -> [Setting] {
