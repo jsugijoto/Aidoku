@@ -266,52 +266,73 @@ enum SumidokuMerged {
             Date().timeIntervalSince1970 - TimeInterval($0.linkedAt) < discoveryTTL
         }
         if currentLinks.isEmpty || !fresh {
-            let discovered = await discover(
-                helper: helper,
-                title: title,
-                canonicalSourceId: canonicalSourceId,
-                canonicalAuthors: canonicalAuthors,
-                enabledSources: enabledSources,
-                blocked: blocked
-            )
-            // a failed discovery (server busy, comix waf) keeps
-            // whatever links we already had
-            if !discovered.isEmpty {
+            // discovery registers copies on other sources, and
+            // registering can be very slow (comix paces chapter
+            // pagination, ~37s measured for one series). never
+            // block the chapter list on it: give it a few
+            // seconds, otherwise show this source's chapters now
+            // and let discovery finish in the background, saving
+            // links so the next open merges instantly
+            let discovered = await withTimeout(seconds: 4) {
+                let found = await discover(
+                    helper: helper,
+                    title: title,
+                    canonicalSourceId: canonicalSourceId,
+                    canonicalAuthors: canonicalAuthors,
+                    enabledSources: enabledSources,
+                    blocked: blocked
+                )
+                if !found.isEmpty {
+                    saveLinks(sourceKey: sourceKey, mangaId: mangaId, links: found)
+                }
+                return found
+            }
+            // a failed or slow discovery keeps whatever links
+            // we already had
+            if let discovered, !discovered.isEmpty {
                 currentLinks = discovered
-                saveLinks(sourceKey: sourceKey, mangaId: mangaId, links: discovered)
             }
         }
         guard !currentLinks.isEmpty else { return fallback }
 
-        var groups: [[MergedChapter]] = [canonical]
-        var resolvedLinks: [Link] = []
-        await withTaskGroup(of: (Link, [MergedChapter])?.self) { group in
-            for link in currentLinks {
-                group.addTask {
-                    let chapters: [SumidokuDuplicates.Chapter]? = try? await helper.request(
-                        path: "api/v1/manga/\(link.mangaId)/chapters"
-                    )
-                    guard let chapters, !chapters.isEmpty else { return nil }
-                    var updated = link
-                    updated.chapterCount = chapters.count
-                    return (updated, chapters.map {
-                        MergedChapter(
-                            chapter: $0,
-                            sourceName: link.sourceName,
-                            isCanonical: false,
-                            sourceChapterCount: chapters.count
+        // linked chapter lists come from the server cache and
+        // are normally fast; cap the wait anyway so a slow
+        // source can't hold the page hostage
+        let linksToFetch = currentLinks
+        let fetched = await withTimeout(seconds: 8) {
+            var groups: [[MergedChapter]] = [canonical]
+            var resolvedLinks: [Link] = []
+            await withTaskGroup(of: (Link, [MergedChapter])?.self) { group in
+                for link in linksToFetch {
+                    group.addTask {
+                        let chapters: [SumidokuDuplicates.Chapter]? = try? await helper.request(
+                            path: "api/v1/manga/\(link.mangaId)/chapters"
                         )
-                    })
+                        guard let chapters, !chapters.isEmpty else { return nil }
+                        var updated = link
+                        updated.chapterCount = chapters.count
+                        return (updated, chapters.map {
+                            MergedChapter(
+                                chapter: $0,
+                                sourceName: link.sourceName,
+                                isCanonical: false,
+                                sourceChapterCount: chapters.count
+                            )
+                        })
+                    }
+                }
+                for await item in group {
+                    if let item {
+                        resolvedLinks.append(item.0)
+                        groups.append(item.1)
+                    }
                 }
             }
-            for await item in group {
-                if let item {
-                    resolvedLinks.append(item.0)
-                    groups.append(item.1)
-                }
-            }
+            return (groups: groups, links: resolvedLinks)
         }
-        guard !resolvedLinks.isEmpty else { return fallback }
+        guard let fetched, !fetched.links.isEmpty else { return fallback }
+        let groups = fetched.groups
+        var resolvedLinks = fetched.links
         resolvedLinks.sort { $0.chapterCount > $1.chapterCount }
         saveLinks(sourceKey: sourceKey, mangaId: mangaId, links: resolvedLinks)
         return Result(
@@ -319,6 +340,41 @@ enum SumidokuMerged {
             links: resolvedLinks,
             canonicalCount: canonicalChapters.count
         )
+    }
+
+    // run an operation with a deadline; on timeout return nil
+    // and let the operation finish in the background (its side
+    // effects, like saving discovered links, still land)
+    private static func withTimeout<T: Sendable>(
+        seconds: Double,
+        operation: @escaping @Sendable () async -> T
+    ) async -> T? {
+        await withCheckedContinuation { continuation in
+            let box = ResumeBox(continuation)
+            Task {
+                box.resume(await operation())
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                box.resume(nil)
+            }
+        }
+    }
+
+    private final class ResumeBox<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T?, Never>?
+
+        init(_ continuation: CheckedContinuation<T?, Never>) {
+            self.continuation = continuation
+        }
+
+        func resume(_ value: T?) {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            pending?.resume(returning: value)
+        }
     }
 
     private static func discover(
