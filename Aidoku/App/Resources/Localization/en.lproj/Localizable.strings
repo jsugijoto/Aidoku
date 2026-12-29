@@ -343,6 +343,8 @@
 "SUMIDOKU_HIDE_ADULT_INFO" = "Filter out adult-rated series and adult genres in browse and search.";
 "SUMIDOKU_ENGLISH_ONLY" = "English Only";
 "SUMIDOKU_ENGLISH_ONLY_INFO" = "Only show sources that publish in English.";
+"SUMIDOKU_MERGE_SOURCES" = "Merge Same Series Across Sources";
+"SUMIDOKU_MERGE_SOURCES_INFO" = "When a series exists on more than one source, show one combined chapter list with each chapter badged by its origin source.";
 "ALL_SOURCES" = "All sources";
 "SOURCE" = "Source";
 "STATUS_LICENSED" = "Licensed";

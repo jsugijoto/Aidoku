@@ -301,6 +301,11 @@ actor SumidokuSourceRunner: Runner {
                         value: .url(SumidokuUpcoming.upcomingLinkURL(sourceKey: sourceKey))
                     ),
                     .init(
+                        title: "Merged Series",
+                        subtitle: "Same series merged across sources",
+                        value: .url(SumidokuMerged.mergedLinkURL(sourceKey: sourceKey))
+                    ),
+                    .init(
                         title: "Duplicates",
                         subtitle: "Same series or chapter more than once",
                         value: .url(SumidokuDuplicates.duplicatesLinkURL(sourceKey: sourceKey))
@@ -542,9 +547,29 @@ actor SumidokuSourceRunner: Runner {
                 method: "POST",
                 body: GlobalSearchBody(query: query, page: page, sourceIds: sourceIds)
             )
+            // group exact-title duplicates across sources into
+            // one card; opening it merges their chapters
+            var grouped: [AidokuRunner.Manga] = []
+            var groupIndex: [String: Int] = [:]
+            var groupSources: [String: Set<Int>] = [:]
+            for entry in visible(result.sources.flatMap { $0.entries ?? [] }) {
+                let normalized = SumidokuDuplicates.normalizedTitle(entry.title)
+                if SumidokuMerged.isEnabled(sourceKey: sourceKey),
+                   !normalized.isEmpty,
+                   let index = groupIndex[normalized] {
+                    groupSources[normalized, default: []].insert(entry.sourceId ?? -1)
+                    let count = groupSources[normalized]?.count ?? 1
+                    if count > 1 {
+                        grouped[index].title = "\(entry.title) · \(count) sources"
+                    }
+                    continue
+                }
+                groupIndex[normalized] = grouped.count
+                groupSources[normalized] = [entry.sourceId ?? -1]
+                grouped.append(entry.intoManga(sourceKey: sourceKey, baseUrl: baseUrl))
+            }
             return .init(
-                entries: visible(result.sources.flatMap { $0.entries ?? [] })
-                    .map { $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl) },
+                entries: grouped,
                 hasNextPage: result.sources.contains { $0.hasNextPage ?? false }
             )
         }
@@ -693,14 +718,49 @@ actor SumidokuSourceRunner: Runner {
         }
 
         if needsChapters {
-            let chapters: [SumidokuChapter] = try await helper.request(
+            let chapters: [SumidokuDuplicates.Chapter] = try await helper.request(
                 path: "api/v1/manga/\(mangaId)/chapters?refresh=1"
             )
             // duplicate extras hidden from the duplicates view
             let ignored = SumidokuDuplicates.ignoredChapterIds(sourceKey: sourceKey, mangaId: mangaId)
-            manga.chapters = chapters
-                .filter { !ignored.contains($0.id) }
-                .map { $0.intoChapter() }
+            let visibleChapters = chapters.filter { !ignored.contains($0.id) }
+            if SumidokuMerged.isEnabled(sourceKey: sourceKey) {
+                // union chapters from exact-title copies on other
+                // sources; failures fall back to this source only
+                let dto: SumidokuManga? = try? await helper.request(
+                    path: "api/v1/manga/\(mangaId)"
+                )
+                let sources = (try? await getServerSources()) ?? []
+                let canonicalName = sources
+                    .first { $0.id == dto?.sourceId }?.name ?? "This source"
+                let merged = await SumidokuMerged.mergedChapters(
+                    sourceKey: sourceKey,
+                    helper: helper,
+                    mangaId: mangaId,
+                    title: dto?.title ?? manga.title,
+                    canonicalSourceId: dto?.sourceId,
+                    canonicalAuthors: dto?.authors ?? manga.authors ?? [],
+                    canonicalChapters: visibleChapters,
+                    canonicalSourceName: canonicalName,
+                    enabledSources: sources
+                )
+                manga.chapters = merged.chapters.map { $0.intoChapter() }
+                if let summary = merged.summary,
+                   manga.description?.contains("Merged from") != true {
+                    manga.description = [manga.description, summary]
+                        .compactMap { $0?.isEmpty == false ? $0 : nil }
+                        .joined(separator: "\n\n")
+                }
+            } else {
+                manga.chapters = visibleChapters.map {
+                    SumidokuMerged.MergedChapter(
+                        chapter: $0,
+                        sourceName: "",
+                        isCanonical: true,
+                        sourceChapterCount: visibleChapters.count
+                    ).intoChapter()
+                }
+            }
         }
         return manga
     }
@@ -721,7 +781,8 @@ actor SumidokuSourceRunner: Runner {
                 "chapterId": "\(chapterId)",
                 "mangaKey": manga.key,
                 "pageIndex": "\(index)",
-                "pageTotal": "\(total)"
+                "pageTotal": "\(total)",
+                "chapterNumber": chapter.chapterNumber.map { "\($0)" } ?? ""
             ]))
         }
     }
@@ -744,6 +805,7 @@ actor SumidokuSourceRunner: Runner {
             }
             let helper = helper
             let mangaKey = context["mangaKey"]
+            let finishedNumber = context["chapterNumber"].flatMap(Double.init)
             Task {
                 _ = try? await helper.requestData(
                     path: "api/v1/chapter/\(chapterId)",
@@ -758,6 +820,16 @@ actor SumidokuSourceRunner: Runner {
                         mangaKey: mangaKey,
                         finishedChapterId: chapterId
                     )
+                    // same chapter number read on merged copies too
+                    if let number = finishedNumber,
+                       let mangaId = try? await self.resolveMangaId(key: mangaKey) {
+                        await SumidokuMerged.syncProgress(
+                            sourceKey: self.sourceKey,
+                            helper: helper,
+                            mangaId: mangaId,
+                            chapterNumber: number
+                        )
+                    }
                 }
             }
         }
@@ -811,7 +883,8 @@ actor SumidokuSourceRunner: Runner {
             "\(sourceKey).addToLibrary": true,
             "\(sourceKey).progressWriteBack": true,
             "\(sourceKey).hideAdult": true,
-            "\(sourceKey).englishOnly": true
+            "\(sourceKey).englishOnly": true,
+            "\(sourceKey).mergeSources": true
         ])
 
         var settings: [Setting] = [
@@ -891,6 +964,12 @@ actor SumidokuSourceRunner: Runner {
                             title: "SUMIDOKU_HIDE_ADULT",
                             refreshes: ["listings", "content", "filters"],
                             value: .toggle(.init(subtitle: "SUMIDOKU_HIDE_ADULT_INFO"))
+                        ),
+                        .init(
+                            key: "mergeSources",
+                            title: "SUMIDOKU_MERGE_SOURCES",
+                            refreshes: ["content"],
+                            value: .toggle(.init(subtitle: "SUMIDOKU_MERGE_SOURCES_INFO"))
                         ),
                         .init(
                             key: "englishOnly",
