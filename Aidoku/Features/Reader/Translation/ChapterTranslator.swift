@@ -14,6 +14,21 @@ extension Notification.Name {
     static let chapterTranslationPageFinished = Notification.Name("ChapterTranslation.pageFinished")
     /// Posted by the page translate button long-press.
     static let translateChapterRequested = Notification.Name("ChapterTranslation.requested")
+    /// Posted when the navbar toggle shows/hides translation chapter-wide.
+    static let translationDisplayChanged = Notification.Name("ChapterTranslation.displayChanged")
+}
+
+/// Whether translated pills are shown for the open chapter. Toggled from
+/// the reader navbar; reset to shown for each new chapter. Session-only,
+/// not a setting: cached pages auto-show unless toggled off here.
+@MainActor
+enum ChapterTranslationDisplay {
+    static var isShowing = true
+
+    static func setShowing(_ showing: Bool) {
+        isShowing = showing
+        NotificationCenter.default.post(name: .translationDisplayChanged, object: nil)
+    }
 }
 
 @MainActor

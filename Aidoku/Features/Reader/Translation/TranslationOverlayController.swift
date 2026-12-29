@@ -10,7 +10,14 @@ import UIKit
 
 /// Distinct type so the webtoon reader's hitTest whitelist can let
 /// touches through to the translate button (see ZoomableCollectionView).
-final class TranslationOverlayButton: UIButton {}
+final class TranslationOverlayButton: UIButton {
+    // generous hit area around the visible pill; the webtoon hitTest
+    // whitelist checks the hit view's type, so this still passes through
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let expanded = bounds.insetBy(dx: -12, dy: -12)
+        return expanded.contains(point) ? self : nil
+    }
+}
 
 @MainActor
 final class TranslationOverlayController: NSObject {
@@ -25,6 +32,9 @@ final class TranslationOverlayController: NSObject {
     private var pageIdentity: String?
     private var blocks: [TranslatedTextBlock] = []
     private var showingTranslation = false
+    // page the user explicitly toggled back to original; don't re-show
+    // its cached translation until they tap again or it displays fresh
+    private var userHiddenPageIdentity: String?
     private var task: Task<Void, Never>?
 
     private lazy var containerView = UIView()
@@ -42,16 +52,23 @@ final class TranslationOverlayController: NSObject {
         guard !didConfigureViews else { return }
         didConfigureViews = true
         containerView.backgroundColor = .clear
-        containerView.isUserInteractionEnabled = true
-        let tap = UITapGestureRecognizer(target: self, action: #selector(containerTapped))
-        containerView.addGestureRecognizer(tap)
+        // pills are display-only; never block scrolling or reader tap
+        // zones. the button below is the toggle.
+        containerView.isUserInteractionEnabled = false
 
         var configuration = UIButton.Configuration.filled()
         configuration.baseBackgroundColor = UIColor.black.withAlphaComponent(0.55)
         configuration.baseForegroundColor = .white
         configuration.cornerStyle = .capsule
         configuration.image = UIImage(systemName: "character.bubble")
-        configuration.contentInsets = .init(top: 8, leading: 10, bottom: 8, trailing: 10)
+        configuration.title = "Translate"
+        configuration.imagePadding = 6
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = .systemFont(ofSize: 16, weight: .semibold)
+            return attributes
+        }
+        configuration.contentInsets = .init(top: 14, leading: 20, bottom: 14, trailing: 20)
         button.configuration = configuration
         button.isUserInteractionEnabled = true
         button.addTarget(self, action: #selector(buttonTapped), for: .touchUpInside)
@@ -64,6 +81,12 @@ final class TranslationOverlayController: NSObject {
             self,
             selector: #selector(chapterPageFinished(_:)),
             name: .chapterTranslationPageFinished,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(translationDisplayChanged),
+            name: .translationDisplayChanged,
             object: nil
         )
 
@@ -93,16 +116,18 @@ final class TranslationOverlayController: NSObject {
     private func layoutButton() {
         guard let imageView, imageView.bounds.width > 0, imageView.bounds.height > 0 else { return }
         var size = button.intrinsicContentSize
-        // keep at least a 44pt tap target
-        size.width = max(size.width, 44)
-        size.height = max(size.height, 44)
+        // big labeled pill, easy to hit while scrolling
+        size.width = max(size.width, 140)
+        size.height = max(size.height, 52)
+        // bottom-center, raised clear of the reader bottom bar and the
+        // page-edge tap zones (bottom-right was hard to reach in webtoon)
         button.frame = CGRect(
-            x: imageView.bounds.width - size.width - 12,
-            y: imageView.bounds.height - size.height - 12,
+            x: (imageView.bounds.width - size.width) / 2,
+            y: imageView.bounds.height - size.height - 28,
             width: size.width,
             height: size.height
         )
-        button.autoresizingMask = [.flexibleLeftMargin, .flexibleTopMargin]
+        button.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin]
         spinner.center = button.center
         spinner.autoresizingMask = [.flexibleLeftMargin, .flexibleTopMargin]
     }
@@ -121,10 +146,15 @@ final class TranslationOverlayController: NSObject {
 
         guard image != nil, AppSettings.translation.enable.get() else { return }
         if let pageIdentity, let cached = PageTranslationCache.get(pageIdentity: pageIdentity) {
+            // already translated: just show it, no tap needed, whatever
+            // the auto-translate toggle says. unless the user toggled
+            // this page back to original and it hasn't displayed fresh.
             blocks = cached
-            showingTranslation = true
+            showingTranslation = ChapterTranslationDisplay.isShowing
+                && pageIdentity != userHiddenPageIdentity
             render()
-        } else if AppSettings.translation.autoTranslate.get() {
+            updateVisibility()
+        } else if AppSettings.translation.autoTranslate.get(), ChapterTranslationDisplay.isShowing {
             translate()
         }
     }
@@ -134,6 +164,8 @@ final class TranslationOverlayController: NSObject {
         task = nil
         blocks = []
         showingTranslation = false
+        // next display is fresh, so a cached translation shows again
+        userHiddenPageIdentity = nil
         image = nil
         pageIdentity = nil
         setTranslating(false)
@@ -157,11 +189,21 @@ final class TranslationOverlayController: NSObject {
         let enabled = AppSettings.translation.enable.get() && image != nil
         button.isHidden = !enabled
         containerView.isHidden = !enabled || !showingTranslation
+        // label says what a tap does
+        var configuration = button.configuration
+        let title = showingTranslation ? "Original" : "Translate"
+        if configuration?.title != title {
+            configuration?.title = title
+            button.configuration = configuration
+            button.accessibilityLabel = showingTranslation ? "Show original page" : "Translate page"
+            layoutButton()
+        }
     }
 
     @objc private func buttonTapped() {
         if !blocks.isEmpty {
             showingTranslation.toggle()
+            userHiddenPageIdentity = showingTranslation ? nil : pageIdentity
             render()
             updateVisibility()
         } else {
@@ -180,6 +222,8 @@ final class TranslationOverlayController: NSObject {
             blocks.isEmpty,
             let identity = notification.userInfo?["pageIdentity"] as? String,
             identity == pageIdentity,
+            identity != userHiddenPageIdentity,
+            ChapterTranslationDisplay.isShowing,
             let cached = PageTranslationCache.get(pageIdentity: identity)
         else { return }
         blocks = cached
@@ -188,9 +232,19 @@ final class TranslationOverlayController: NSObject {
         updateVisibility()
     }
 
-    @objc private func containerTapped() {
-        // tap the overlay to peek at the original
-        showingTranslation = false
+    @objc private func translationDisplayChanged() {
+        if ChapterTranslationDisplay.isShowing {
+            // chapter toggle on: show this page too, loading from cache
+            // if it was translated while hidden
+            userHiddenPageIdentity = nil
+            if blocks.isEmpty, let pageIdentity,
+               let cached = PageTranslationCache.get(pageIdentity: pageIdentity) {
+                blocks = cached
+            }
+            showingTranslation = !blocks.isEmpty
+        } else {
+            showingTranslation = false
+        }
         render()
         updateVisibility()
     }

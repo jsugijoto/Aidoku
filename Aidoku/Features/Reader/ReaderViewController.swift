@@ -655,14 +655,17 @@ extension ReaderViewController {
         present(vc, animated: true)
     }
 
-    /// Navbar translate button with Translate Chapter menu, shown when
-    /// page translation is enabled in settings.
+    /// Navbar translate button, shown when page translation is enabled.
+    /// Tap toggles translated pills on/off for the whole chapter;
+    /// long-press opens the menu (show/hide, translate chapter, cancel).
     func updateTranslateChapterButton() {
         var items = (navigationItem.rightBarButtonItems ?? []).filter {
             $0.accessibilityLabel != "Translate chapter"
+                && $0.accessibilityLabel != "Toggle translation"
         }
         if AppSettings.translation.enable.get() {
-            // deferred so Cancel enables/disables with the running state
+            let showing = ChapterTranslationDisplay.isShowing
+            // deferred so menu state enables/disables with running/toggle state
             let menu = UIMenu(children: [
                 UIDeferredMenuElement.uncached { [weak self] completion in
                     guard let self else {
@@ -670,6 +673,14 @@ extension ReaderViewController {
                         return
                     }
                     completion([
+                        UIAction(
+                            title: ChapterTranslationDisplay.isShowing
+                                ? "Hide Translation" : "Show Translation",
+                            image: UIImage(systemName: ChapterTranslationDisplay.isShowing
+                                ? "eye.slash" : "eye")
+                        ) { [weak self] _ in
+                            self?.toggleTranslationDisplay()
+                        },
                         UIAction(
                             title: "Translate Chapter",
                             image: UIImage(systemName: "character.bubble")
@@ -686,14 +697,30 @@ extension ReaderViewController {
                     ])
                 }
             ])
-            let button = UIBarButtonItem(
-                image: UIImage(systemName: "character.bubble"),
-                menu: menu
+            let button = UIButton(
+                type: .system,
+                primaryAction: UIAction { [weak self] _ in
+                    self?.toggleTranslationDisplay()
+                }
             )
-            button.accessibilityLabel = "Translate chapter"
-            items.append(button)
+            button.setImage(
+                UIImage(systemName: showing ? "character.bubble.fill" : "character.bubble"),
+                for: .normal
+            )
+            button.menu = menu
+            // tap toggles, long-press shows the menu
+            button.showsMenuAsPrimaryAction = false
+            button.accessibilityLabel = "Toggle translation"
+            let item = UIBarButtonItem(customView: button)
+            item.accessibilityLabel = "Toggle translation"
+            items.append(item)
         }
         navigationItem.rightBarButtonItems = items
+    }
+
+    func toggleTranslationDisplay() {
+        ChapterTranslationDisplay.setShowing(!ChapterTranslationDisplay.isShowing)
+        updateTranslateChapterButton()
     }
 
     func translateChapter(confirmLarge: Bool = true) {
@@ -1122,6 +1149,11 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
         }
 
         self.chapter = chapter
+        // fresh chapter: cached translations show again
+        if !ChapterTranslationDisplay.isShowing {
+            ChapterTranslationDisplay.setShowing(true)
+            updateTranslateChapterButton()
+        }
         self.chaptersToMark = [chapter]
         configureBarToggleTapGestures()
         configureDictionaryLookupGesture()
