@@ -30,7 +30,7 @@ jobs:
           done
           echo "::notice::xcode: $(xcodebuild -version 2>&1 | tr '\n' ' ')"
           echo "::notice::developer dir: ${DEVELOPER_DIR:-$(xcode-select -p 2>&1)}"
-          set -o pipefail
+          set +e
           xcodebuild -scheme "Aidoku" -configuration Release archive \
             -archivePath build/Aidoku.xcarchive \
             -skipPackagePluginValidation \
@@ -38,11 +38,15 @@ jobs:
             PRODUCT_BUNDLE_IDENTIFIER=com.jsugijoto.aidoku \
             INFOPLIST_KEY_CFBundleDisplayName="Aidoku+" \
             MARKETING_VERSION=${{ steps.version.outputs.version }} \
-            CURRENT_PROJECT_VERSION=${{ steps.version.outputs.build }} 2>&1 | tee build.log || {
-              grep -E "error:|BUILD FAILED|xcodebuild: error" build.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
-              tail -5 build.log | while IFS= read -r line; do echo "::error::$line"; done
-              exit 1
-            }
+            CURRENT_PROJECT_VERSION=${{ steps.version.outputs.build }} > build.log 2>&1
+          code=$?
+          echo "::notice::xcodebuild exit $code, log lines $(wc -l < build.log)"
+          if [ $code -ne 0 ]; then
+            grep -E "error:|BUILD FAILED|error " build.log | head -15 | while IFS= read -r line; do echo "::error::$line"; done
+            tail -8 build.log | while IFS= read -r line; do echo "::error::$line"; done
+            exit $code
+          fi
+          tail -3 build.log
 
       - name: Package ipa
         run: |
