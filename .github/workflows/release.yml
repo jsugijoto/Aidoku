@@ -25,6 +25,8 @@ jobs:
 
       - name: Build
         run: |
+          xcodebuild -version
+          set -o pipefail
           xcodebuild -scheme "Aidoku" -configuration Release archive \
             -archivePath build/Aidoku.xcarchive \
             -skipPackagePluginValidation \
@@ -32,7 +34,11 @@ jobs:
             PRODUCT_BUNDLE_IDENTIFIER=com.jsugijoto.aidoku \
             INFOPLIST_KEY_CFBundleDisplayName="Aidoku+" \
             MARKETING_VERSION=${{ steps.version.outputs.version }} \
-            CURRENT_PROJECT_VERSION=${{ steps.version.outputs.build }}
+            CURRENT_PROJECT_VERSION=${{ steps.version.outputs.build }} 2>&1 | tee build.log || {
+              grep -E "error:|BUILD FAILED|xcodebuild: error" build.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+              tail -5 build.log | while IFS= read -r line; do echo "::error::$line"; done
+              exit 1
+            }
 
       - name: Package ipa
         run: |
