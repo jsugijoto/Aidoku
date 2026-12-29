@@ -80,6 +80,16 @@ struct HomeLinksView: View {
                                         ))
                                         return
                                     }
+                                    if urlString.hasPrefix("aidokuplus://sumidoku-duplicates") {
+                                        let sourceKey = URLComponents(string: urlString)?
+                                            .queryItems?
+                                            .first(where: { $0.name == "sourceKey" })?
+                                            .value ?? source.key
+                                        path.present(SwiftUINavigationViewController(
+                                            rootView: SumidokuDuplicatesView(sourceKey: sourceKey)
+                                        ))
+                                        return
+                                    }
                                     guard
                                         let url = URL(string: urlString),
                                         url.scheme == "http" || url.scheme == "https"

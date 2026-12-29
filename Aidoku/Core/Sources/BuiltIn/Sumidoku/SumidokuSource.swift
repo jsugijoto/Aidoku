@@ -301,6 +301,11 @@ actor SumidokuSourceRunner: Runner {
                         value: .url(SumidokuUpcoming.upcomingLinkURL(sourceKey: sourceKey))
                     ),
                     .init(
+                        title: "Duplicates",
+                        subtitle: "Same series or chapter more than once",
+                        value: .url(SumidokuDuplicates.duplicatesLinkURL(sourceKey: sourceKey))
+                    ),
+                    .init(
                         title: "Server Settings",
                         subtitle: "Downloads, library updates, backups",
                         value: .url(URL(string: "settings", relativeTo: serverUrl)?.absoluteString ?? serverUrl.absoluteString)
@@ -691,7 +696,11 @@ actor SumidokuSourceRunner: Runner {
             let chapters: [SumidokuChapter] = try await helper.request(
                 path: "api/v1/manga/\(mangaId)/chapters?refresh=1"
             )
-            manga.chapters = chapters.map { $0.intoChapter() }
+            // duplicate extras hidden from the duplicates view
+            let ignored = SumidokuDuplicates.ignoredChapterIds(sourceKey: sourceKey, mangaId: mangaId)
+            manga.chapters = chapters
+                .filter { !ignored.contains($0.id) }
+                .map { $0.intoChapter() }
         }
         return manga
     }
