@@ -74,7 +74,7 @@ actor SumidokuSourceRunner: Runner {
     struct ListingOption: Sendable {
         let id: String // listing id, or "sort:<filterId>:<index>"
         let name: String
-        let kind: AidokuRunner.Listing.Kind
+        let isList: Bool
     }
 
     static func listingOptions(helper: SumidokuHelper, sourceId: Int) async -> [ListingOption] {
@@ -86,7 +86,7 @@ actor SumidokuSourceRunner: Runner {
             options.append(.init(
                 id: listing.id,
                 name: listing.name ?? listing.id,
-                kind: listing.kind == "list" ? .list : .default
+                isList: listing.kind == "list"
             ))
         }
         let filters: [SumidokuFilter]? = try? await helper.request(
@@ -105,7 +105,7 @@ actor SumidokuSourceRunner: Runner {
                 options.append(.init(
                     id: "sort:\(filter.id):\(index)",
                     name: name,
-                    kind: .default
+                    isList: false
                 ))
             }
         }
@@ -171,7 +171,7 @@ actor SumidokuSourceRunner: Runner {
                     return (index, (options.count, .init(
                         id: "\(source.id)|\(first.id)",
                         name: source.displayName,
-                        kind: first.kind
+                        kind: first.isList ? .list : .default
                     )))
                 }
             }
@@ -247,7 +247,7 @@ actor SumidokuSourceRunner: Runner {
                                 listing: .init(
                                     id: "\(source.id)|\(first.id)",
                                     name: first.name,
-                                    kind: first.kind
+                                    kind: first.isList ? .list : .default
                                 )
                             )
                         ))
@@ -294,7 +294,7 @@ actor SumidokuSourceRunner: Runner {
                             listing: .init(
                                 id: "\(sourceId)|\(option.id)",
                                 name: name,
-                                kind: option.kind
+                                kind: option.isList ? .list : .default
                             )
                         )
                     ))
