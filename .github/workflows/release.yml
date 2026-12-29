@@ -25,8 +25,11 @@ jobs:
 
       - name: Build
         run: |
+          for app in /Applications/Xcode*.app; do
+            if [ -d "$app/Contents/Developer" ]; then export DEVELOPER_DIR="$app/Contents/Developer"; fi
+          done
           echo "::notice::xcode: $(xcodebuild -version 2>&1 | tr '\n' ' ')"
-          echo "::notice::developer dir: $(xcode-select -p 2>&1)"
+          echo "::notice::developer dir: ${DEVELOPER_DIR:-$(xcode-select -p 2>&1)}"
           set -o pipefail
           xcodebuild -scheme "Aidoku" -configuration Release archive \
             -archivePath build/Aidoku.xcarchive \
