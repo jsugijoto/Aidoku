@@ -277,7 +277,7 @@ extension SumidokuSourceRunner {
     }
 
     // one settings page per server source, from its own settings
-    // doc. login buttons are skipped, they need the web ui
+    // doc. web logins open in-app, other login buttons are skipped
     func sourceSettingsPages() async -> [Setting] {
         guard let sources = try? await getServerSources() else { return [] }
         var pages: [(Int, Setting)?] = Array(repeating: nil, count: sources.count)
@@ -339,7 +339,47 @@ extension SumidokuSourceRunner {
                     title: item.title ?? "",
                     value: .group(.init(footer: variant["footer"]?.string, items: children))
                 )
-            case "login", "button", "custom":
+            case "login":
+                // web logins (e.g. comix verify captcha) open in an
+                // in-app webview; captured cookies are forwarded to
+                // sumidoku in handleWebLogin. basic/oauth stay skipped
+                guard variant["method"]?.string == "web",
+                      let url = variant["url"]?.string
+                else {
+                    return nil
+                }
+                let key = "src\(sourceId).\(item.key)"
+                // seed the logged-in marker from the server, but only
+                // while the stored verify cookie is still fresh, so an
+                // expired captcha shows the verify button again
+                let cookieValues = values["\(item.key).values"]?.strings ?? []
+                let fresh = cookieValues.contains { value in
+                    guard let timestamp = value.split(separator: ".").first
+                        .flatMap({ TimeInterval($0) })
+                    else {
+                        return false
+                    }
+                    return Date().timeIntervalSince1970 - timestamp < 30 * 60
+                }
+                if values[item.key]?.string == "logged_in", fresh || cookieValues.isEmpty {
+                    UserDefaults.standard.set("logged_in", forKey: "\(sourceKey).\(key)")
+                } else {
+                    UserDefaults.standard.removeObject(forKey: "\(sourceKey).\(key)")
+                }
+                return .init(
+                    key: key,
+                    title: item.title ?? item.key,
+                    notification: "src_login:\(sourceId):\(item.key)",
+                    refreshes: ["content", "listings", "filters"],
+                    value: .login(.init(
+                        method: .web,
+                        url: url,
+                        logoutTitle: variant["logout_title"]?.string,
+                        localStorageKeys: variant["local_storage_keys"]?.strings,
+                        clearCookiesOnLogOut: variant["clear_cookies_on_log_out"]?.bool ?? false
+                    ))
+                )
+            case "button", "custom":
                 return nil
             default:
                 break

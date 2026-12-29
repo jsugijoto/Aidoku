@@ -49,7 +49,8 @@ actor SumidokuSourceRunner: Runner {
         providesImageRequests: true,
         providesBaseUrl: true,
         handlesNotifications: true,
-        handlesBasicLogin: true
+        handlesBasicLogin: true,
+        handlesWebLogin: true
     )
 
     private var name: String
@@ -899,7 +900,78 @@ actor SumidokuSourceRunner: Runner {
         return true
     }
 
+    // web login for a server source (key is "src<id>.<serverKey>"):
+    // the in-app webview captured the site's cookies, forward them
+    // to sumidoku, which stores them on that source and lets the
+    // source validate. used for comix's verify captcha, where the
+    // waf_pass cookie then rides along on server-side requests
+    func handleWebLogin(key: String, cookies: [String: String]) async throws -> Bool {
+        guard let (sourceId, serverKey) = Self.parseSourceLoginKey(key) else {
+            return false
+        }
+        var forward = cookies
+        if serverKey == "verify" {
+            // cookie changes fire for every cookie the page sets;
+            // only forward once a fresh waf_pass exists, so a junk
+            // update can't clobber a good one stored on the server
+            guard let pass = cookies["waf_pass"],
+                  let timestamp = pass.split(separator: ".").first
+                      .flatMap({ TimeInterval($0) }),
+                  Date().timeIntervalSince1970 - timestamp < 30 * 60
+            else {
+                return false
+            }
+            forward = ["waf_pass": pass]
+        }
+        guard !forward.isEmpty else { return false }
+        struct Payload: Encodable, Sendable {
+            let key: String
+            let cookies: [String: String]
+        }
+        do {
+            _ = try await helper.requestData(
+                path: "api/v1/sources/\(sourceId)/login/web",
+                method: "POST",
+                body: Payload(key: serverKey, cookies: forward)
+            )
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    static func parseSourceLoginKey(_ key: String) -> (Int, String)? {
+        // "src19.verify" -> (19, "verify")
+        guard key.hasPrefix("src"),
+              let dot = key.firstIndex(of: "."),
+              let sourceId = Int(key[key.index(key.startIndex, offsetBy: 3)..<dot])
+        else {
+            return nil
+        }
+        return (sourceId, String(key[key.index(after: dot)...]))
+    }
+
     func handleNotification(notification: String) async throws {
+        // logging out of a server source's web login in the app
+        // also clears the cookies stored on sumidoku
+        if notification.hasPrefix("src_login:") {
+            let parts = notification.split(separator: ":")
+            guard parts.count == 3, let sourceId = Int(parts[1]) else { return }
+            let serverKey = String(parts[2])
+            let localKey = "\(sourceKey).src\(sourceId).\(serverKey)"
+            if UserDefaults.standard.string(forKey: localKey) == nil {
+                struct Payload: Encodable, Sendable {
+                    let key: String
+                    let clearCookies: Bool
+                }
+                _ = try? await helper.requestData(
+                    path: "api/v1/sources/\(sourceId)/login/logout",
+                    method: "POST",
+                    body: Payload(key: serverKey, clearCookies: true)
+                )
+            }
+            return
+        }
         switch notification {
             case "server_setting":
                 await pushServerSettings()
