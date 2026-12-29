@@ -67,9 +67,7 @@ struct MangaView: View {
             List(selection: $selectedChapters) {
                 headerView
 
-                if let banner = serverDownloadBanner {
-                    banner
-                }
+                serverDownloadBanner
 
                 if let error = viewModel.error {
                     ErrorView(
@@ -440,26 +438,32 @@ extension MangaView {
         .equatable()
         .overlay(alignment: .trailing) {
             if let status = Int(chapter.key).flatMap({ serverDownloadStatuses[$0] }) {
-                Image(systemName: switch status {
-                    case "finished": "server.rack"
-                    case "error": "exclamationmark.triangle.fill"
-                    case "downloading": "arrow.down.circle.fill"
-                    default: "arrow.down.to.line.compact"
-                })
+                let icon: String
+                let color: Color
+                let label: String
+                switch status {
+                    case "finished":
+                        icon = "server.rack"
+                        color = .green
+                        label = "Downloaded on server"
+                    case "error":
+                        icon = "exclamationmark.triangle.fill"
+                        color = .red
+                        label = "Server download failed"
+                    case "downloading":
+                        icon = "arrow.down.circle.fill"
+                        color = .blue
+                        label = "Downloading on server"
+                    default:
+                        icon = "arrow.down.to.line.compact"
+                        color = .secondary
+                        label = "Queued on server"
+                }
+                Image(systemName: icon)
                     .font(.caption2)
-                    .foregroundStyle(switch status {
-                        case "finished": Color.green
-                        case "error": Color.red
-                        case "downloading": Color.blue
-                        default: Color.secondary
-                    })
+                    .foregroundStyle(color)
                     .padding(.trailing, 44)
-                    .accessibilityLabel(switch status {
-                        case "finished": "Downloaded on server"
-                        case "error": "Server download failed"
-                        case "downloading": "Downloading on server"
-                        default: "Queued on server"
-                    })
+                    .accessibilityLabel(label)
             }
         }
         .listRowInsets(.zero)
@@ -718,14 +722,15 @@ extension MangaView {
         return serverDownloadEntries.filter { chapterIds.contains($0.chapterId) }
     }
 
-    var serverDownloadBanner: (some View)? {
+    @ViewBuilder
+    var serverDownloadBanner: some View {
         let entries = seriesServerDownloads
         let active = entries.filter(\.isActive)
         let failed = entries.filter { $0.status == "error" }
-        guard !active.isEmpty || !failed.isEmpty else { return nil }
-        let finished = entries.filter { $0.status == "finished" }.count
-        let downloading = entries.first { $0.status == "downloading" }
-        return Button {
+        if !active.isEmpty || !failed.isEmpty {
+            let finished = entries.filter { $0.status == "finished" }.count
+            let downloading = entries.first { $0.status == "downloading" }
+            Button {
             showServerDownloads = true
         } label: {
             VStack(alignment: .leading, spacing: 6) {
@@ -769,10 +774,11 @@ extension MangaView {
             .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .listRowInsets(.zero)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
+            .buttonStyle(.plain)
+            .listRowInsets(.zero)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
     }
 
     func queueServerDownloads(chapters: [AidokuRunner.Chapter]) {
