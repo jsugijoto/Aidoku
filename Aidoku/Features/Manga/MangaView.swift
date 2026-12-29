@@ -23,6 +23,8 @@ struct MangaView: View {
     @State private var showRemoveSelectedConfirm = false
     @State private var showConnectionAlert = false
     @State private var serverDownloadStatuses: [Int: String] = [:]
+    @State private var serverDownloadEntries: [SumidokuDownloads.Entry] = []
+    @State private var showServerDownloads = false
     @State private var serverDownloadMessage: String?
     @State private var showServerRangePrompt = false
     @State private var serverRangeText = ""
@@ -64,6 +66,10 @@ struct MangaView: View {
         let list = ScrollViewReader { proxy in
             List(selection: $selectedChapters) {
                 headerView
+
+                if let banner = serverDownloadBanner {
+                    banner
+                }
 
                 if let error = viewModel.error {
                     ErrorView(
@@ -239,8 +245,22 @@ struct MangaView: View {
             }
             .onAppear {
                 viewModel.refreshReadButtonState()
-                Task {
+            }
+            .task {
+                // live server download badges/banner while this page
+                // is open; polls faster only while downloads move
+                guard SumidokuDownloads.isSumidoku(sourceKey: viewModel.manga.sourceKey) else { return }
+                await refreshServerDownloadStatuses()
+                while !Task.isCancelled {
+                    let active = serverDownloadEntries.contains(where: \.isActive)
+                    try? await Task.sleep(nanoseconds: active ? 3_000_000_000 : 15_000_000_000)
+                    if Task.isCancelled { break }
                     await refreshServerDownloadStatuses()
+                }
+            }
+            .sheet(isPresented: $showServerDownloads) {
+                PlatformNavigationStack {
+                    SumidokuDownloadsView(sourceKey: viewModel.manga.sourceKey)
                 }
             }
             .onChange(of: editMode) { mode in
@@ -420,11 +440,26 @@ extension MangaView {
         .equatable()
         .overlay(alignment: .trailing) {
             if let status = Int(chapter.key).flatMap({ serverDownloadStatuses[$0] }) {
-                Image(systemName: status == "finished" ? "server.rack" : "arrow.down.to.line.compact")
+                Image(systemName: switch status {
+                    case "finished": "server.rack"
+                    case "error": "exclamationmark.triangle.fill"
+                    case "downloading": "arrow.down.circle.fill"
+                    default: "arrow.down.to.line.compact"
+                })
                     .font(.caption2)
-                    .foregroundStyle(status == "finished" ? Color.green : Color.secondary)
+                    .foregroundStyle(switch status {
+                        case "finished": Color.green
+                        case "error": Color.red
+                        case "downloading": Color.blue
+                        default: Color.secondary
+                    })
                     .padding(.trailing, 44)
-                    .accessibilityLabel(status == "finished" ? "Downloaded on server" : "Queued on server")
+                    .accessibilityLabel(switch status {
+                        case "finished": "Downloaded on server"
+                        case "error": "Server download failed"
+                        case "downloading": "Downloading on server"
+                        default: "Queued on server"
+                    })
             }
         }
         .listRowInsets(.zero)
@@ -666,7 +701,78 @@ extension MangaView {
 
     func refreshServerDownloadStatuses() async {
         guard SumidokuDownloads.isSumidoku(sourceKey: viewModel.manga.sourceKey) else { return }
-        serverDownloadStatuses = await SumidokuDownloads.statuses(sourceKey: viewModel.manga.sourceKey)
+        guard let entries = try? await SumidokuDownloads.entries(
+            sourceKey: viewModel.manga.sourceKey
+        ) else { return }
+        serverDownloadEntries = entries
+        serverDownloadStatuses = Dictionary(
+            entries.map { ($0.chapterId, $0.status) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    // this series' server downloads, matched by chapter id
+    var seriesServerDownloads: [SumidokuDownloads.Entry] {
+        let chapterIds = Set(viewModel.listedChapters.compactMap { Int($0.key) })
+        guard !chapterIds.isEmpty else { return [] }
+        return serverDownloadEntries.filter { chapterIds.contains($0.chapterId) }
+    }
+
+    var serverDownloadBanner: (some View)? {
+        let entries = seriesServerDownloads
+        let active = entries.filter(\.isActive)
+        let failed = entries.filter { $0.status == "error" }
+        guard !active.isEmpty || !failed.isEmpty else { return nil }
+        let finished = entries.filter { $0.status == "finished" }.count
+        let downloading = entries.first { $0.status == "downloading" }
+        return Button {
+            showServerDownloads = true
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    if active.isEmpty {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Text(
+                        active.isEmpty
+                            ? "\(failed.count) server download\(failed.count == 1 ? "" : "s") failed"
+                            : "Downloading to server · \(finished)/\(entries.count)"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !active.isEmpty {
+                    ProgressView(
+                        value: Double(finished),
+                        total: Double(max(entries.count, 1))
+                    )
+                    if let downloading {
+                        Text(
+                            downloading.downloaded != nil && downloading.total != nil
+                                ? "\(downloading.chapterLabel) · \(downloading.downloaded!)/\(downloading.total!) pages"
+                                : downloading.chapterLabel
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(.zero)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     func queueServerDownloads(chapters: [AidokuRunner.Chapter]) {

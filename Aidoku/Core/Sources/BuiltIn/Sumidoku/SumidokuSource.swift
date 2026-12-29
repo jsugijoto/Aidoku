@@ -285,6 +285,11 @@ actor SumidokuSourceRunner: Runner {
                 title: "Sumidoku",
                 value: .links([
                     .init(
+                        title: "Server Downloads",
+                        subtitle: "Queue and progress on the Pi",
+                        value: .url(SumidokuDownloads.downloadsLinkURL(sourceKey: sourceKey))
+                    ),
+                    .init(
                         title: "Server Settings",
                         subtitle: "Downloads, library updates, backups",
                         value: .url(URL(string: "settings", relativeTo: serverUrl)?.absoluteString ?? serverUrl.absoluteString)
