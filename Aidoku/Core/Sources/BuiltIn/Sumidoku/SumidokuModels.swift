@@ -96,7 +96,7 @@ struct SumidokuManga: Decodable, Sendable {
         }
     }
 
-    func intoManga(sourceKey: String, baseUrl: URL) -> AidokuRunner.Manga {
+    func intoManga(sourceKey: String, baseUrl: URL, keyOverride: String? = nil) -> AidokuRunner.Manga {
         let coverUrl: String? = if let id {
             URL(string: "api/v1/manga/\(id)/cover", relativeTo: baseUrl)?.absoluteString
         } else if let cover, !cover.isEmpty {
@@ -136,7 +136,7 @@ struct SumidokuManga: Decodable, Sendable {
 
         return .init(
             sourceKey: sourceKey,
-            key: aidokuKey,
+            key: keyOverride ?? aidokuKey,
             title: title,
             cover: coverUrl,
             artists: artists?.isEmpty == false ? artists : nil,

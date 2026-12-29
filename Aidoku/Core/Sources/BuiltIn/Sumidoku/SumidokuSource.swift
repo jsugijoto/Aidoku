@@ -231,9 +231,8 @@ actor SumidokuSourceRunner: Runner {
 
             let chapters = manga.chapters
             let originalKey = manga.key
-            manga = dto.intoManga(sourceKey: sourceKey, baseUrl: baseUrl)
             // keep the key aidoku already knows this series by
-            manga.key = originalKey
+            manga = dto.intoManga(sourceKey: sourceKey, baseUrl: baseUrl, keyOverride: originalKey)
             manga.chapters = chapters
 
             var notes = "Sumidoku ID: \(mangaId)"
