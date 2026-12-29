@@ -79,6 +79,12 @@ actor SumidokuSourceRunner: Runner {
         let sources: [SumidokuServerSource] = try await helper.request(path: "api/v1/sources")
         return sources.filter { source in
             guard source.enabled ?? true else { return false }
+            // primarily-nsfw sources (contentRating 2, e.g. toonily)
+            // have no per-entry rating/tags to filter on, so hide
+            // the whole source from tabs, home and search
+            if hideAdult, (source.contentRating ?? 0) >= 2 {
+                return false
+            }
             if englishOnly {
                 let languages = source.languages ?? []
                 // multi-language sources stay: the server-side
@@ -145,7 +151,8 @@ actor SumidokuSourceRunner: Runner {
         helper: SumidokuHelper,
         sourceId: String,
         optionId: String,
-        page: Int
+        page: Int,
+        hideAdult: Bool = false
     ) async throws -> SumidokuMangaPage {
         if optionId.hasPrefix("sort:") {
             let parts = optionId.split(separator: ":")
@@ -157,13 +164,23 @@ actor SumidokuSourceRunner: Runner {
                 let page: Int
                 let filters: [SumidokuFilterValue]
             }
+            var filters: [SumidokuFilterValue] = [
+                .sort(id: String(parts[1]), index: index, ascending: false)
+            ]
+            if hideAdult, let sourceIdInt = Int(sourceId) {
+                filters = await adultExclusions(
+                    helper: helper,
+                    sourceId: sourceIdInt,
+                    existing: filters
+                )
+            }
             return try await helper.request(
                 path: "api/v1/sources/\(sourceId)/search",
                 method: "POST",
                 body: SearchBody(
                     query: nil,
                     page: page,
-                    filters: [.sort(id: String(parts[1]), index: index, ascending: false)]
+                    filters: filters
                 )
             )
         }
@@ -212,7 +229,8 @@ actor SumidokuSourceRunner: Runner {
             helper: helper,
             sourceId: String(parts[0]),
             optionId: String(parts[1]),
-            page: page
+            page: page,
+            hideAdult: hideAdult
         )
         return .init(
             entries: visible(result.entries).map { $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl) },
@@ -254,7 +272,8 @@ actor SumidokuSourceRunner: Runner {
                         helper: helper,
                         sourceId: String(source.id),
                         optionId: first.id,
-                        page: 1
+                        page: 1,
+                        hideAdult: hideAdult
                     )
                     if let result, !result.entries.isEmpty {
                         components.append(.init(
@@ -345,7 +364,8 @@ actor SumidokuSourceRunner: Runner {
                         helper: helper,
                         sourceId: sourceId,
                         optionId: option.id,
-                        page: 1
+                        page: 1,
+                        hideAdult: hideAdult
                     )
                     guard let result, !result.entries.isEmpty else {
                         return (index, nil)
@@ -585,7 +605,7 @@ actor SumidokuSourceRunner: Runner {
         }
         var serverFilters = Self.serverFilterValues(filters, sourceId: sourceId)
         if hideAdult {
-            serverFilters = await adultExclusions(sourceId: sourceId, existing: serverFilters)
+            serverFilters = await Self.adultExclusions(helper: helper, sourceId: sourceId, existing: serverFilters)
         }
         let result: SumidokuMangaPage = try await helper.request(
             path: "api/v1/sources/\(sourceId)/search",
@@ -599,21 +619,61 @@ actor SumidokuSourceRunner: Runner {
     }
 
     // hide 18+ at the source too where the source can: exclude
-    // adult genres, and on mangadex-style rating filters only ask
-    // for safe/suggestive unless the user picked ratings themself.
-    // entry-level filtering still runs on whatever comes back
-    private func adultExclusions(
+    // adult genres, and on rating filters only ask for
+    // safe/suggestive unless the user picked ratings themself.
+    // entry-level filtering still runs on whatever comes back.
+    // note: the server never sets canExclude in filter metadata,
+    // but sources honor excluded genres anyway (verified live:
+    // weeb central and comix drop adult titles), so don't gate
+    // on it. rating filters are found by their options, since
+    // ids vary (rating, content_ratings[])
+    private static let filterCache = FilterCache()
+
+    final class FilterCache: @unchecked Sendable {
+        private var cache: [Int: [SumidokuFilter]] = [:]
+        private let lock = NSLock()
+
+        func get(_ sourceId: Int) -> [SumidokuFilter]? {
+            lock.lock()
+            defer { lock.unlock() }
+            return cache[sourceId]
+        }
+
+        func set(_ sourceId: Int, _ filters: [SumidokuFilter]) {
+            lock.lock()
+            defer { lock.unlock() }
+            cache[sourceId] = filters
+        }
+    }
+
+    static func adultExclusions(
+        helper: SumidokuHelper,
         sourceId: Int,
         existing: [SumidokuFilterValue]
     ) async -> [SumidokuFilterValue] {
-        let serverFilters: [SumidokuFilter] = (try? await helper.request(
-            path: "api/v1/sources/\(sourceId)/filters"
-        )) ?? []
+        let serverFilters: [SumidokuFilter]
+        if let cached = filterCache.get(sourceId) {
+            serverFilters = cached
+        } else {
+            serverFilters = (try? await helper.request(
+                path: "api/v1/sources/\(sourceId)/filters"
+            )) ?? []
+            if !serverFilters.isEmpty {
+                filterCache.set(sourceId, serverFilters)
+            }
+        }
         var result = existing
-        let adultNames: Set<String> = ["adult", "hentai", "pornographic", "erotica", "smut"]
-        for filter in serverFilters {
+        let adultNames: Set<String> = [
+            "adult", "hentai", "pornographic", "erotica", "smut", "mature"
+        ]
+        for filter in serverFilters where filter.type == "multi-select" {
             let options = filter.options ?? []
-            let ids = filter.ids ?? options
+            let ids = if let filterIds = filter.ids, filterIds.count == options.count {
+                filterIds
+            } else {
+                options
+            }
+            let lowerOptions = options.map { $0.lowercased() }
             let alreadySet = result.contains { value in
                 switch value {
                     case let .text(id, _), let .sort(id, _, _), let .check(id, _),
@@ -621,30 +681,33 @@ actor SumidokuSourceRunner: Runner {
                         id == filter.id
                 }
             }
-            if filter.type == "multi-select", filter.canExclude == true {
-                let adultIds = zip(options, ids)
-                    .filter { adultNames.contains($0.0.lowercased()) }
-                    .map(\.1)
-                if !adultIds.isEmpty {
-                    if alreadySet {
-                        result = result.map { value in
-                            if case let .multiselect(id, included, excluded) = value, id == filter.id {
-                                let kept = adultIds.filter { !included.contains($0) && !excluded.contains($0) }
-                                return .multiselect(id: id, included: included, excluded: excluded + kept)
-                            }
-                            return value
-                        }
-                    } else {
-                        result.append(.multiselect(id: filter.id, included: [], excluded: adultIds))
+            let isRatingFilter = lowerOptions.contains("safe")
+                && (lowerOptions.contains("erotica") || lowerOptions.contains("pornographic"))
+            if isRatingFilter {
+                if !alreadySet {
+                    let safeIds = zip(lowerOptions, ids)
+                        .filter { ["safe", "suggestive"].contains($0.0) }
+                        .map(\.1)
+                    if !safeIds.isEmpty, safeIds.count < options.count {
+                        result.append(.multiselect(id: filter.id, included: safeIds, excluded: []))
                     }
                 }
+                continue
             }
-            if filter.id == "rating", filter.type == "multi-select", !alreadySet {
-                let safeIds = zip(options, ids)
-                    .filter { ["safe", "suggestive"].contains($0.0.lowercased()) }
-                    .map(\.1)
-                if !safeIds.isEmpty, safeIds.count < options.count {
-                    result.append(.multiselect(id: filter.id, included: safeIds, excluded: []))
+            let adultIds = zip(lowerOptions, ids)
+                .filter { adultNames.contains($0.0) }
+                .map(\.1)
+            if !adultIds.isEmpty {
+                if alreadySet {
+                    result = result.map { value in
+                        if case let .multiselect(id, included, excluded) = value, id == filter.id {
+                            let kept = adultIds.filter { !included.contains($0) && !excluded.contains($0) }
+                            return .multiselect(id: id, included: included, excluded: excluded + kept)
+                        }
+                        return value
+                    }
+                } else {
+                    result.append(.multiselect(id: filter.id, included: [], excluded: adultIds))
                 }
             }
         }

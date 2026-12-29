@@ -233,15 +233,26 @@ struct SumidokuManga: Decodable, Sendable {
     }
 
     // adult enough to hide when the hide 18+ setting is on: nsfw
-    // rating, or an adult tag on sources that don't rate entries
+    // rating, or an adult tag on sources that don't rate entries.
+    // listing/search payloads usually carry neither (rating unknown,
+    // no tags), so server-side genre/rating exclusions and hiding
+    // primarily-nsfw sources do the heavy lifting; this catches
+    // what does arrive rated or tagged, plus obvious titles
     var isAdult: Bool {
-        if contentRating == "NSFW" {
+        if contentRating?.lowercased() == "nsfw" {
             return true
         }
         let adultTags: Set<String> = [
             "adult", "hentai", "pornographic", "erotica", "smut", "mature", "18+", "r18"
         ]
-        return (tags ?? []).contains { adultTags.contains($0.lowercased()) }
+        if (tags ?? []).contains(where: {
+            adultTags.contains($0.trimmingCharacters(in: .whitespaces).lowercased())
+        }) {
+            return true
+        }
+        let titleWords = title.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+        return titleWords.contains("hentai") || title.contains("18+")
     }
 
     func intoManga(sourceKey: String, baseUrl: URL, keyOverride: String? = nil) -> AidokuRunner.Manga {
