@@ -763,6 +763,16 @@ extension Settings {
                     )
                 ]
             ))),
+            .init(value: .group(.init(
+                footer: "Sends one sample sentence to the provider to check the API key works.",
+                items: [
+                    .init(
+                        key: "Translation.test",
+                        title: "Test Translation",
+                        value: .button(.init())
+                    )
+                ]
+            ))),
             .init(value: .group(.init(items: [
                 .init(
                     key: AppSettings.translation.sourceLanguage.key,

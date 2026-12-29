@@ -8,6 +8,10 @@
 
 import UIKit
 
+/// Distinct type so the webtoon reader's hitTest whitelist can let
+/// touches through to the translate button (see ZoomableCollectionView).
+final class TranslationOverlayButton: UIButton {}
+
 @MainActor
 final class TranslationOverlayController: NSObject {
     /// The image view the overlay sits on. Pills are positioned in its bounds.
@@ -24,7 +28,7 @@ final class TranslationOverlayController: NSObject {
     private var task: Task<Void, Never>?
 
     private lazy var containerView = UIView()
-    private lazy var button = UIButton(type: .system)
+    private lazy var button = TranslationOverlayButton(type: .system)
     private lazy var spinner = UIActivityIndicatorView(style: .medium)
     private var didConfigureViews = false
 
@@ -49,6 +53,7 @@ final class TranslationOverlayController: NSObject {
         configuration.image = UIImage(systemName: "character.bubble")
         configuration.contentInsets = .init(top: 8, leading: 10, bottom: 8, trailing: 10)
         button.configuration = configuration
+        button.isUserInteractionEnabled = true
         button.addTarget(self, action: #selector(buttonTapped), for: .touchUpInside)
         button.accessibilityLabel = "Translate page"
 
@@ -62,18 +67,25 @@ final class TranslationOverlayController: NSObject {
         button.removeFromSuperview()
         spinner.removeFromSuperview()
         guard let imageView else { return }
+        // subviews of a view with interaction disabled never get touches
+        imageView.isUserInteractionEnabled = true
         containerView.frame = imageView.bounds
         containerView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         imageView.addSubview(containerView)
         imageView.addSubview(button)
         imageView.addSubview(spinner)
+        imageView.bringSubviewToFront(button)
+        imageView.bringSubviewToFront(spinner)
         layoutButton()
         updateVisibility()
     }
 
     private func layoutButton() {
-        guard let imageView else { return }
-        let size = button.intrinsicContentSize
+        guard let imageView, imageView.bounds.width > 0, imageView.bounds.height > 0 else { return }
+        var size = button.intrinsicContentSize
+        // keep at least a 44pt tap target
+        size.width = max(size.width, 44)
+        size.height = max(size.height, 44)
         button.frame = CGRect(
             x: imageView.bounds.width - size.width - 12,
             y: imageView.bounds.height - size.height - 12,
@@ -93,7 +105,7 @@ final class TranslationOverlayController: NSObject {
         self.pageIdentity = pageIdentity
         blocks = []
         showingTranslation = false
-        spinner.stopAnimating()
+        setTranslating(false)
         render()
         updateVisibility()
 
@@ -114,7 +126,7 @@ final class TranslationOverlayController: NSObject {
         showingTranslation = false
         image = nil
         pageIdentity = nil
-        spinner.stopAnimating()
+        setTranslating(false)
         render()
         updateVisibility()
     }
@@ -122,6 +134,12 @@ final class TranslationOverlayController: NSObject {
     /// Re-render after the image view changes size.
     func layoutChanged() {
         layoutButton()
+        // dictionary overlay subviews can be added after us; stay on top
+        if let imageView {
+            imageView.bringSubviewToFront(containerView)
+            imageView.bringSubviewToFront(button)
+            imageView.bringSubviewToFront(spinner)
+        }
         render()
     }
 
@@ -149,13 +167,24 @@ final class TranslationOverlayController: NSObject {
     }
 
     private func translate() {
-        guard let image, task == nil else { return }
-        spinner.startAnimating()
-        button.isHidden = true
+        guard let image else {
+            showError(PageTranslationError.noTextFound)
+            return
+        }
+        guard task == nil else { return }
+        // immediate visible feedback at the tap location
+        setTranslating(true)
         task = Task { [weak self] in
             do {
                 let result = try await PageTranslator.translate(image: image)
                 guard let self, !Task.isCancelled else { return }
+                guard !result.isEmpty else {
+                    self.showError(PageTranslationError.noTextFound)
+                    self.setTranslating(false)
+                    self.task = nil
+                    self.updateVisibility()
+                    return
+                }
                 self.blocks = result
                 self.showingTranslation = true
                 if let pageIdentity = self.pageIdentity {
@@ -166,9 +195,21 @@ final class TranslationOverlayController: NSObject {
                 guard let self, !Task.isCancelled else { return }
                 self.showError(error)
             }
-            self?.spinner.stopAnimating()
+            self?.setTranslating(false)
             self?.task = nil
             self?.updateVisibility()
+        }
+    }
+
+    private func setTranslating(_ translating: Bool) {
+        spinner.stopAnimating()
+        var configuration = button.configuration
+        configuration?.showsActivityIndicator = translating
+        button.configuration = configuration
+        button.isEnabled = !translating
+        if translating {
+            button.isHidden = false
+            layoutButton()
         }
     }
 
@@ -176,7 +217,16 @@ final class TranslationOverlayController: NSObject {
         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         let alert = UIAlertController(title: "Translation", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
-        presenter?.present(alert, animated: true)
+        // presenter can be nil or off-screen (reader child VCs); fall back
+        // to the topmost presented view controller so errors are never silent
+        var target = presenter
+        if target?.view.window == nil {
+            target = UIApplication.shared.firstKeyWindow?.rootViewController
+        }
+        while let presented = target?.presentedViewController {
+            target = presented
+        }
+        target?.present(alert, animated: true)
     }
 
     // MARK: - Rendering

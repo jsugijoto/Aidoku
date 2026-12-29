@@ -36,7 +36,7 @@ enum PageTranslationError: LocalizedError {
             case .noAPIKey:
                 return "No translation API key set. Add one in Settings, Translation."
             case .noTextFound:
-                return "No text found on this page."
+                return "No translatable text found on this page. If the page has text, try setting Source Language in Settings, Translation."
             case .quotaExceeded:
                 return "Translation quota exceeded for this month."
             case .invalidAPIKey:
@@ -70,7 +70,7 @@ enum PageTranslator {
         let translated = try await translateTexts(texts)
         settings.recordUsage(characters: texts.reduce(0) { $0 + $1.count })
 
-        return zip(translatable, translated).compactMap { block, translation in
+        let result = zip(translatable, translated).compactMap { block, translation in
             let trimmed = translation.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             return TranslatedTextBlock(
@@ -82,6 +82,8 @@ enum PageTranslator {
                 height: block.rect.height
             )
         }
+        guard !result.isEmpty else { throw PageTranslationError.noTextFound }
+        return result
     }
 
     /// Skip blocks that are already in the target language (mostly ASCII for English),
@@ -101,11 +103,14 @@ enum PageTranslator {
     // MARK: - OCR
 
     static func ocr(image: UIImage, sourceLanguage: String) async throws -> [OCRBlock] {
-        guard let cgImage = image.cgImage else { return [] }
+        guard let cgImage = image.cgImage else { throw PageTranslationError.noTextFound }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.recognitionLanguages = recognitionLanguages(for: sourceLanguage)
+        if sourceLanguage == "auto", #available(iOS 16.0, *) {
+            request.automaticallyDetectsLanguage = true
+        }
 
         let observations: [VNRecognizedTextObservation] = try await withCheckedThrowingContinuation { continuation in
             let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
@@ -171,6 +176,7 @@ enum PageTranslator {
 
     static func translateTexts(_ texts: [String]) async throws -> [String] {
         let settings = AppSettings.translation
+        guard settings.hasAPIKey else { throw PageTranslationError.noAPIKey }
         if settings.isGoogle {
             return try await googleTranslate(
                 texts,

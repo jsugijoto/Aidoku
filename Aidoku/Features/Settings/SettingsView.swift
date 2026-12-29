@@ -206,6 +206,26 @@ extension SettingsView {
                     UIApplication.shared.firstKeyWindow?.overrideUserInterfaceStyle = .unspecified
                 }
 
+            case "Translation.test":
+                Task { @MainActor in
+                    let sample = switch AppSettings.translation.sourceLanguage.get() {
+                        case "ja": "こんにちは、元気ですか？"
+                        case "zh": "你好，你好吗？"
+                        case "en": "Hello, how are you?"
+                        default: "안녕하세요, 잘 지내세요?"
+                    }
+                    let title = "Test Translation"
+                    let message: String
+                    do {
+                        let result = try await PageTranslator.translateTexts([sample])
+                        message = "\(sample)\n\n\(result.first ?? "")"
+                    } catch {
+                        message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    }
+                    let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "OK", style: .default))
+                    path.present(alert, animated: true)
+                }
             case "Logs.logServer":
                 Task {
                     let url = UserDefaults.standard.string(forKey: "Logs.logServer").flatMap(URL.init)

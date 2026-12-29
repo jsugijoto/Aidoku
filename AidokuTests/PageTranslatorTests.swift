@@ -53,6 +53,12 @@ import Testing
         #expect(blocks[0].text == "line one line two")
     }
 
+    @Test func koreanIsTranslatable() {
+        #expect(PageTranslator.shouldTranslate("안녕하세요 잘 지내세요", targetLanguage: "en") == true)
+        #expect(PageTranslator.recognitionLanguages(for: "ko") == ["ko-KR"])
+        #expect(PageTranslator.recognitionLanguages(for: "auto").contains("ko-KR"))
+    }
+
     @Test func decodesEntities() {
         #expect(PageTranslator.decodeHTMLEntities("it&#39;s &quot;fine&quot; &amp; ok") == "it's \"fine\" & ok")
     }
