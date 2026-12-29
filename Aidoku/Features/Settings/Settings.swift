@@ -724,6 +724,12 @@ extension Settings {
                         value: .toggle(.init(subtitle: "Translate every page as it loads. Uses more quota."))
                     ),
                     .init(
+                        key: AppSettings.translation.warnBeforeExceedingQuota.key,
+                        title: "Warn Before Exceeding Free Quota",
+                        requires: AppSettings.translation.enable.key,
+                        value: .toggle(.init(subtitle: "Confirm before translating past the free characters, and warn at 80% and 95% used."))
+                    ),
+                    .init(
                         key: AppSettings.translation.autoTranslateChapter.key,
                         title: "Auto-Translate Whole Chapter",
                         requires: AppSettings.translation.enable.key,

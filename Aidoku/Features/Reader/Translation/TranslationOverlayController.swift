@@ -249,7 +249,7 @@ final class TranslationOverlayController: NSObject {
         updateVisibility()
     }
 
-    private func translate() {
+    private func translate(allowExceedingQuota: Bool = false) {
         guard let image else {
             showError(PageTranslationError.noTextFound)
             return
@@ -259,7 +259,10 @@ final class TranslationOverlayController: NSObject {
         setTranslating(true)
         task = Task { [weak self] in
             do {
-                let result = try await PageTranslator.translate(image: image)
+                let result = try await PageTranslator.translate(
+                    image: image,
+                    allowExceedingQuota: allowExceedingQuota
+                )
                 guard let self, !Task.isCancelled else { return }
                 guard !result.isEmpty else {
                     self.showError(PageTranslationError.noTextFound)
@@ -274,6 +277,13 @@ final class TranslationOverlayController: NSObject {
                     PageTranslationCache.set(result, pageIdentity: pageIdentity)
                 }
                 self.render()
+            } catch let error as PageTranslationError {
+                guard let self, !Task.isCancelled else { return }
+                if case .wouldExceedQuota(let estimated) = error {
+                    self.confirmExceedingQuota(estimatedCharacters: estimated)
+                } else {
+                    self.showError(error)
+                }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.showError(error)
@@ -296,12 +306,25 @@ final class TranslationOverlayController: NSObject {
         }
     }
 
-    private func showError(_ error: Error) {
-        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        let alert = UIAlertController(title: "Translation", message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        // presenter can be nil or off-screen (reader child VCs); fall back
-        // to the topmost presented view controller so errors are never silent
+    /// Default is cancel; billing past free quota needs explicit confirm.
+    private func confirmExceedingQuota(estimatedCharacters: Int) {
+        let alert = UIAlertController(
+            title: "Exceed Free Quota?",
+            message: AppSettings.translation.quotaWarningText(
+                estimatedCharacters: estimatedCharacters
+            ),
+            preferredStyle: .alert
+        )
+        let cancel = UIAlertAction(title: "Cancel", style: .cancel)
+        alert.addAction(cancel)
+        alert.addAction(UIAlertAction(title: "Translate Anyway", style: .destructive) { [weak self] _ in
+            self?.translate(allowExceedingQuota: true)
+        })
+        alert.preferredAction = cancel
+        present(alert)
+    }
+
+    private func present(_ alert: UIAlertController) {
         var target = presenter
         if target?.view.window == nil {
             target = UIApplication.shared.firstKeyWindow?.rootViewController
@@ -310,6 +333,15 @@ final class TranslationOverlayController: NSObject {
             target = presented
         }
         target?.present(alert, animated: true)
+    }
+
+    private func showError(_ error: Error) {
+        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        let alert = UIAlertController(title: "Translation", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        // presenter can be nil or off-screen (reader child VCs); present()
+        // falls back to the topmost VC so errors are never silent
+        present(alert)
     }
 
     // MARK: - Rendering

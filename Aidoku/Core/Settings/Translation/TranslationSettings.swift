@@ -20,7 +20,10 @@ struct TranslationSettings: Sendable {
             usageMonth,
             usageCharactersToday,
             usageDay,
-            usageCharactersDeepL
+            usageCharactersDeepL,
+            warnBeforeExceedingQuota,
+            quotaWarned80Period,
+            quotaWarned95Period
         ]
     }
 
@@ -42,6 +45,11 @@ struct TranslationSettings: Sendable {
     let usageDay = SettingsKey<String>("Translation.usageDay", default: "")
     // DeepL free characters are one-time, not monthly, so this never resets
     let usageCharactersDeepL = SettingsKey<Int>("Translation.usageCharactersDeepL", default: 0)
+    // warn/confirm before any translation that would pass the free quota
+    let warnBeforeExceedingQuota = SettingsKey<Bool>("Translation.warnBeforeExceedingQuota", default: true)
+    // period ("yyyy-MM" for Google, "deepl") the 80/95% warnings last fired
+    let quotaWarned80Period = SettingsKey<String>("Translation.quotaWarned80Period", default: "")
+    let quotaWarned95Period = SettingsKey<String>("Translation.quotaWarned95Period", default: "")
 
     var isGoogle: Bool {
         provider.get() != "deepl"
@@ -137,6 +145,50 @@ struct TranslationSettings: Sendable {
             + "(\(percentText)), about \(remaining) left. No monthly reset. "
             + "Today: about \(today). Estimate tracked in-app; "
             + "your DeepL account page is the source of truth. Cached pages are free."
+    }
+
+    /// Would sending this many characters pass the free quota?
+    func wouldExceedQuota(estimatedCharacters: Int) -> Bool {
+        charactersUsedForQuota + estimatedCharacters > quotaLimit
+    }
+
+    /// Cost of the part beyond free quota, for warning dialogs.
+    func overageText(estimatedCharacters: Int) -> String {
+        let over = max(0, charactersUsedForQuota + estimatedCharacters - quotaLimit)
+        if isGoogle {
+            // $20 per million characters beyond the free 500k
+            let cost = Double(over) / 1_000_000 * 20
+            return "About \(over.formatted()) characters would be billed "
+                + "at $20 per million, roughly $\(cost.formatted(.number.precision(.fractionLength(2))))."
+        }
+        return "About \(over.formatted()) characters are beyond the one-time free grant; "
+            + "DeepL may reject them or require a paid plan."
+    }
+
+    func quotaWarningText(estimatedCharacters: Int) -> String {
+        "This needs about \(estimatedCharacters.formatted()) characters.\n\n"
+            + quotaSummaryText + "\n\n"
+            + overageText(estimatedCharacters: estimatedCharacters)
+    }
+
+    private var quotaPeriod: String {
+        isGoogle ? Self.currentMonth : "deepl"
+    }
+
+    /// 80 or 95 the first time usage crosses that threshold this period.
+    func crossedQuotaThreshold() -> Int? {
+        guard warnBeforeExceedingQuota.get() else { return nil }
+        let percent = quotaPercentUsed
+        if percent >= 95, quotaWarned95Period.get() != quotaPeriod {
+            quotaWarned95Period.set(quotaPeriod)
+            quotaWarned80Period.set(quotaPeriod)
+            return 95
+        }
+        if percent >= 80, quotaWarned80Period.get() != quotaPeriod {
+            quotaWarned80Period.set(quotaPeriod)
+            return 80
+        }
+        return nil
     }
 
     func recordUsage(characters: Int) {

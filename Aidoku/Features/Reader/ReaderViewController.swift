@@ -420,6 +420,17 @@ class ReaderViewController: BaseObservingViewController {
         addObserver(forName: AppSettings.translation.enable.key) { [weak self] _ in
             self?.updateTranslateChapterButton()
         }
+        addObserver(forName: .translationQuotaThreshold) { [weak self] notification in
+            guard let self, let threshold = notification.userInfo?["threshold"] as? Int else { return }
+            let alert = UIAlertController(
+                title: "Translation Quota",
+                message: "You've used about \(threshold)% of the free translation quota.\n\n"
+                    + AppSettings.translation.quotaSummaryText,
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {

@@ -97,7 +97,31 @@ final class ChapterTranslationController: NSObject {
             )
             return
         }
-        if confirmLarge, uncached > Self.confirmThreshold {
+        let estimateCharacters = uncached * Self.estimatedCharactersPerPage
+        let settings = AppSettings.translation
+        if settings.warnBeforeExceedingQuota.get(),
+           settings.wouldExceedQuota(estimatedCharacters: estimateCharacters) {
+            // hard guard before starting; default cancel, never auto-bill
+            let alert = UIAlertController(
+                title: "Exceed Free Quota?",
+                message: "Translating this chapter needs roughly "
+                    + "~\(estimateCharacters.formatted()) characters.\n\n"
+                    + settings.quotaWarningText(estimatedCharacters: estimateCharacters),
+                preferredStyle: .alert
+            )
+            let cancel = UIAlertAction(title: "Cancel", style: .cancel)
+            alert.addAction(cancel)
+            alert.addAction(UIAlertAction(title: "Translate Anyway", style: .destructive) { [weak self] _ in
+                self?.run(
+                    pages: targets,
+                    sourceKey: sourceKey,
+                    presenter: presenter,
+                    allowExceedingQuota: true
+                )
+            })
+            alert.preferredAction = cancel
+            presenter.present(alert, animated: true)
+        } else if confirmLarge, uncached > Self.confirmThreshold {
             let estimate = (uncached * Self.estimatedCharactersPerPage).formatted()
             let alert = UIAlertController(
                 title: "Translate Chapter?",
@@ -121,7 +145,12 @@ final class ChapterTranslationController: NSObject {
         task?.cancel()
     }
 
-    private func run(pages: [Page], sourceKey: String?, presenter: UIViewController) {
+    private func run(
+        pages: [Page],
+        sourceKey: String?,
+        presenter: UIViewController,
+        allowExceedingQuota: Bool = false
+    ) {
         isRunning = true
         let usageAtStart = AppSettings.translation.charactersUsedForQuota
         showPill(in: presenter.view, total: pages.count)
@@ -148,7 +177,10 @@ final class ChapterTranslationController: NSObject {
                         summary.cancelled = true
                         break
                     }
-                    let blocks = try await PageTranslator.translate(image: image)
+                    let blocks = try await PageTranslator.translate(
+                        image: image,
+                        allowExceedingQuota: allowExceedingQuota
+                    )
                     PageTranslationCache.set(blocks, pageIdentity: identity)
                     summary.translated += 1
                     NotificationCenter.default.post(
@@ -160,7 +192,9 @@ final class ChapterTranslationController: NSObject {
                     summary.skipped += 1
                 } catch let error as PageTranslationError {
                     switch error {
-                        case .noAPIKey, .invalidAPIKey, .quotaExceeded:
+                        case .noAPIKey, .invalidAPIKey, .quotaExceeded, .wouldExceedQuota:
+                            // wouldExceedQuota: pause at the free-quota boundary
+                            // instead of silently billing the rest of the chapter
                             // no point hammering the rest of the chapter
                             summary.failed += 1
                             summary.fatalMessage = error.errorDescription

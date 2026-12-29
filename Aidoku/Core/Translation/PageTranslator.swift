@@ -23,10 +23,17 @@ struct TranslatedTextBlock: Codable, Equatable {
     }
 }
 
+extension Notification.Name {
+    /// Posted once per period when usage crosses 80% / 95% of free quota.
+    static let translationQuotaThreshold = Notification.Name("Translation.quotaThreshold")
+}
+
 enum PageTranslationError: LocalizedError {
     case noAPIKey
     case noTextFound
     case quotaExceeded
+    // estimated characters would pass the free quota; caller may confirm
+    case wouldExceedQuota(estimatedCharacters: Int)
     case invalidAPIKey
     case offline
     case provider(String)
@@ -39,6 +46,9 @@ enum PageTranslationError: LocalizedError {
                 return "No translatable text found on this page. If the page has text, try setting Source Language in Settings, Translation."
             case .quotaExceeded:
                 return "Translation quota exceeded for this month."
+            case .wouldExceedQuota(let estimated):
+                return "Stopped before exceeding the free quota.\n\n"
+                    + AppSettings.translation.quotaWarningText(estimatedCharacters: estimated)
             case .invalidAPIKey:
                 return "The translation API key was rejected. Check it in Settings, Translation."
             case .offline:
@@ -58,7 +68,12 @@ enum PageTranslator {
     // MARK: - Public
 
     /// OCR + translate one page image. Returns blocks ready to overlay.
-    static func translate(image: UIImage) async throws -> [TranslatedTextBlock] {
+    /// Throws wouldExceedQuota instead of billing past the free quota,
+    /// unless the user explicitly confirmed with allowExceedingQuota.
+    static func translate(
+        image: UIImage,
+        allowExceedingQuota: Bool = false
+    ) async throws -> [TranslatedTextBlock] {
         let settings = AppSettings.translation
         guard settings.hasAPIKey else { throw PageTranslationError.noAPIKey }
 
@@ -67,8 +82,21 @@ enum PageTranslator {
         guard !translatable.isEmpty else { throw PageTranslationError.noTextFound }
 
         let texts = translatable.map(\.text)
+        let characters = texts.reduce(0) { $0 + $1.count }
+        // hard guard: never silently bill past the free quota
+        if settings.warnBeforeExceedingQuota.get(), !allowExceedingQuota,
+           settings.wouldExceedQuota(estimatedCharacters: characters) {
+            throw PageTranslationError.wouldExceedQuota(estimatedCharacters: characters)
+        }
         let translated = try await translateTexts(texts)
-        settings.recordUsage(characters: texts.reduce(0) { $0 + $1.count })
+        settings.recordUsage(characters: characters)
+        if let threshold = settings.crossedQuotaThreshold() {
+            NotificationCenter.default.post(
+                name: .translationQuotaThreshold,
+                object: nil,
+                userInfo: ["threshold": threshold]
+            )
+        }
 
         let result: [TranslatedTextBlock] = zip(translatable, translated).compactMap { block, translation in
             let trimmed = translation.trimmingCharacters(in: .whitespacesAndNewlines)
