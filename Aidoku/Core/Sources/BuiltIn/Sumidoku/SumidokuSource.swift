@@ -290,6 +290,11 @@ actor SumidokuSourceRunner: Runner {
                         value: .url(SumidokuDownloads.downloadsLinkURL(sourceKey: sourceKey))
                     ),
                     .init(
+                        title: "Server Categories",
+                        subtitle: "Library categories on the Pi",
+                        value: .url(SumidokuCategories.categoriesLinkURL(sourceKey: sourceKey))
+                    ),
+                    .init(
                         title: "Upcoming Chapters",
                         subtitle: "Expected release dates for library series",
                         value: .url(SumidokuUpcoming.upcomingLinkURL(sourceKey: sourceKey))

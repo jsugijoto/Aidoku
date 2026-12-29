@@ -25,6 +25,7 @@ struct MangaView: View {
     @State private var serverDownloadStatuses: [Int: String] = [:]
     @State private var serverDownloadEntries: [SumidokuDownloads.Entry] = []
     @State private var showServerDownloads = false
+    @State private var showServerCategories = false
     @State private var serverDownloadMessage: String?
     @State private var showServerRangePrompt = false
     @State private var serverRangeText = ""
@@ -261,6 +262,17 @@ struct MangaView: View {
             .sheet(isPresented: $showServerDownloads) {
                 PlatformNavigationStack {
                     SumidokuDownloadsView(sourceKey: viewModel.manga.sourceKey)
+                }
+            }
+            .sheet(isPresented: $showServerCategories) {
+                PlatformNavigationStack {
+                    if let mangaId = serverMangaId {
+                        SumidokuAssignCategoriesView(
+                            sourceKey: viewModel.manga.sourceKey,
+                            mangaId: mangaId,
+                            mangaIdentifier: viewModel.manga.identifier
+                        )
+                    }
                 }
             }
             .onChange(of: editMode) { mode in
@@ -683,6 +695,9 @@ extension MangaView {
                 showRemoveAllConfirm = true
             },
             isSumidoku: SumidokuDownloads.isSumidoku(sourceKey: viewModel.manga.sourceKey),
+            editServerCategories: {
+                showServerCategories = true
+            },
             downloadToServer: { selection in
                 switch selection {
                     case .all:
@@ -700,6 +715,21 @@ extension MangaView {
             },
             editMode: $editMode
         ).equatable()
+    }
+
+    // sumidoku series id from the manga key (m:<id>), or from
+    // the description notes for s: keys registered on open
+    var serverMangaId: Int? {
+        let key = viewModel.manga.key
+        if key.hasPrefix("m:"), let id = Int(key.dropFirst(2)) {
+            return id
+        }
+        if let description = viewModel.manga.description,
+           let range = description.range(of: "Sumidoku ID: ") {
+            let digits = description[range.upperBound...].prefix { $0.isNumber }
+            return Int(digits)
+        }
+        return nil
     }
 
     func refreshServerDownloadStatuses() async {
@@ -1170,6 +1200,7 @@ private struct RightNavbarButton: View, Equatable {
     let showShareSheet: (URL) -> Void
     let removeDownloads: () -> Void
     let isSumidoku: Bool
+    let editServerCategories: () -> Void
     let downloadToServer: (ServerDownloadSelection) -> Void
 
     enum ServerDownloadSelection {
@@ -1193,6 +1224,7 @@ private struct RightNavbarButton: View, Equatable {
         showShareSheet: @escaping (URL) -> Void,
         removeDownloads: @escaping () -> Void,
         isSumidoku: Bool = false,
+        editServerCategories: @escaping () -> Void = {},
         downloadToServer: @escaping (ServerDownloadSelection) -> Void = { _ in },
         editMode: Binding<EditMode>
     ) {
@@ -1214,6 +1246,7 @@ private struct RightNavbarButton: View, Equatable {
         self.showShareSheet = showShareSheet
         self.removeDownloads = removeDownloads
         self.isSumidoku = isSumidoku
+        self.editServerCategories = editServerCategories
         self.downloadToServer = downloadToServer
 
         self.isEditing = editMode.wrappedValue == .active
@@ -1267,6 +1300,11 @@ private struct RightNavbarButton: View, Equatable {
                         }
                     }
                     if isSumidoku {
+                        Button {
+                            editServerCategories()
+                        } label: {
+                            Label("Server Categories", systemImage: "folder")
+                        }
                         Menu {
                             Button("All Chapters") {
                                 downloadToServer(.all)

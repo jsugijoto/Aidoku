@@ -60,6 +60,16 @@ struct HomeLinksView: View {
                                         ))
                                         return
                                     }
+                                    if urlString.hasPrefix("aidokuplus://sumidoku-categories") {
+                                        let sourceKey = URLComponents(string: urlString)?
+                                            .queryItems?
+                                            .first(where: { $0.name == "sourceKey" })?
+                                            .value ?? source.key
+                                        path.present(SwiftUINavigationViewController(
+                                            rootView: SumidokuCategoriesView(sourceKey: sourceKey)
+                                        ))
+                                        return
+                                    }
                                     if urlString.hasPrefix("aidokuplus://sumidoku-upcoming") {
                                         let sourceKey = URLComponents(string: urlString)?
                                             .queryItems?
