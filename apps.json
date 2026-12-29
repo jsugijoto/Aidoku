@@ -27,6 +27,15 @@
       "tintColor": "ff375f",
       "versions": [
         {
+          "version": "0.9.1028",
+          "buildVersion": "1028",
+          "date": "2026-12-29",
+          "localizedDescription": "Aidoku with a built-in Sumidoku source.",
+          "downloadURL": "https://github.com/jsugijoto/Aidoku/releases/download/v0.9.1028/AidokuPlus-v0.9.1028.ipa",
+          "size": 14931964,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.9.1027",
           "buildVersion": "1027",
           "date": "2026-12-29",
@@ -72,7 +81,7 @@
   "identifier": "com.jsugijoto.aidoku.source",
   "name": "Aidoku+",
   "news": [],
-  "sourceURL": "https://raw.githubusercontent.com/jsugijoto/Aidoku/main/apps.json",
+  "sourceURL": "https://github.com/jsugijoto/Aidoku/releases/latest/download/apps.json",
   "subtitle": "Aidoku with a built-in Sumidoku source",
   "website": "https://github.com/jsugijoto/Aidoku"
 }
