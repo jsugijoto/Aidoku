@@ -670,7 +670,23 @@ extension MangaView {
     }
 
     func queueServerDownloads(chapters: [AidokuRunner.Chapter]) {
-        let ids = chapters.compactMap { Int($0.key) }
+        // queue oldest first so chapter 1 lands on the server before the
+        // latest chapter; the server downloads in the order it receives
+        let sorted = chapters.enumerated().sorted { lhs, rhs in
+            let a = lhs.element
+            let b = rhs.element
+            let aNumber = a.chapterNumber ?? .infinity
+            let bNumber = b.chapterNumber ?? .infinity
+            if aNumber != bNumber { return aNumber < bNumber }
+            let aVolume = a.volumeNumber ?? .infinity
+            let bVolume = b.volumeNumber ?? .infinity
+            if aVolume != bVolume { return aVolume < bVolume }
+            let aDate = a.dateUploaded ?? .distantFuture
+            let bDate = b.dateUploaded ?? .distantFuture
+            if aDate != bDate { return aDate < bDate }
+            return lhs.offset < rhs.offset
+        }.map { $0.element }
+        let ids = sorted.compactMap { Int($0.key) }
         guard !ids.isEmpty else {
             serverDownloadMessage = "No chapters to queue."
             return
