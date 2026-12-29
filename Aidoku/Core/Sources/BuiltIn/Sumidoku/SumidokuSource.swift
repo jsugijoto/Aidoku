@@ -74,7 +74,7 @@ actor SumidokuSourceRunner: Runner {
         UserDefaults.standard.object(forKey: "\(sourceKey).englishOnly") as? Bool ?? true
     }
 
-    private func getServerSources() async throws -> [SumidokuServerSource] {
+    func getServerSources() async throws -> [SumidokuServerSource] {
         let sources: [SumidokuServerSource] = try await helper.request(path: "api/v1/sources")
         return sources.filter { source in
             guard source.enabled ?? true else { return false }
@@ -838,6 +838,13 @@ actor SumidokuSourceRunner: Runner {
         }
         settings.append(contentsOf: await sourceSettingsPages())
 
+        // sumidoku's own settings: global server page plus a page
+        // per installed source, written back on change
+        if let serverPage = await globalSettingsPage() {
+            settings.append(serverPage)
+        }
+        settings.append(contentsOf: await sourceSettingsPages())
+
         let isLoggedIn = UserDefaults.standard.value(forKey: "\(sourceKey).login") != nil
         var shouldShowLogin = isLoggedIn
         if !shouldShowLogin, let serverUrl = try? helper.getConfiguredServer() {
@@ -883,14 +890,7 @@ actor SumidokuSourceRunner: Runner {
                 await pushServerSettings()
 
             case "login":
-                // sumidoku's own settings: global server page plus a page
-        // per installed source, written back on change
-        if let serverPage = await globalSettingsPage() {
-            settings.append(serverPage)
-        }
-        settings.append(contentsOf: await sourceSettingsPages())
-
-        let isLoggedIn = UserDefaults.standard.value(forKey: "\(sourceKey).login") != nil
+                let isLoggedIn = UserDefaults.standard.value(forKey: "\(sourceKey).login") != nil
                 if !isLoggedIn {
                     UserDefaults.standard.removeObject(forKey: "\(sourceKey).token")
                 }
