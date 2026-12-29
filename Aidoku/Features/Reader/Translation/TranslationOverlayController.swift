@@ -23,12 +23,20 @@ final class TranslationOverlayController: NSObject {
     private var showingTranslation = false
     private var task: Task<Void, Never>?
 
-    private let containerView = UIView()
-    private let button = UIButton(type: .system)
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private lazy var containerView = UIView()
+    private lazy var button = UIButton(type: .system)
+    private lazy var spinner = UIActivityIndicatorView(style: .medium)
+    private var didConfigureViews = false
 
-    override init() {
+    // nonisolated so reader nodes can create this off the main actor;
+    // views are configured lazily on first attach
+    nonisolated override init() {
         super.init()
+    }
+
+    private func configureViewsIfNeeded() {
+        guard !didConfigureViews else { return }
+        didConfigureViews = true
         containerView.backgroundColor = .clear
         containerView.isUserInteractionEnabled = true
         let tap = UITapGestureRecognizer(target: self, action: #selector(containerTapped))
@@ -49,6 +57,7 @@ final class TranslationOverlayController: NSObject {
     }
 
     private func attach() {
+        configureViewsIfNeeded()
         containerView.removeFromSuperview()
         button.removeFromSuperview()
         spinner.removeFromSuperview()
