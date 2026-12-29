@@ -22,6 +22,10 @@ struct MangaView: View {
     @State private var showRemoveAllConfirm = false
     @State private var showRemoveSelectedConfirm = false
     @State private var showConnectionAlert = false
+    @State private var serverDownloadStatuses: [Int: String] = [:]
+    @State private var serverDownloadMessage: String?
+    @State private var showServerRangePrompt = false
+    @State private var serverRangeText = ""
 
     @State private var detailsLoaded = false
     @State private var descriptionExpanded = false
@@ -167,6 +171,29 @@ struct MangaView: View {
                     Text(NSLocalizedString("NO_WIFI_ALERT_MESSAGE"))
                 }
             )
+            .alert(
+                "Download to Server",
+                isPresented: Binding(
+                    get: { serverDownloadMessage != nil },
+                    set: { if !$0 { serverDownloadMessage = nil } }
+                ),
+                actions: {
+                    Button(NSLocalizedString("OK"), role: .cancel) {}
+                },
+                message: {
+                    Text(serverDownloadMessage ?? "")
+                }
+            )
+            .alert("Download Range to Server", isPresented: $showServerRangePrompt) {
+                TextField("e.g. 1-50", text: $serverRangeText)
+                    .keyboardType(.numbersAndPunctuation)
+                Button(NSLocalizedString("CANCEL"), role: .cancel) {}
+                Button("Queue") {
+                    queueServerRange()
+                }
+            } message: {
+                Text("Chapter numbers to download on the server, like 1-50 or 12.")
+            }
             .scrollBackgroundHiddenPlease()
             .navigationBarBackButtonHidden(editMode == .active)
             .fullScreenCover(isPresented: $showingCoverView) {
@@ -212,6 +239,9 @@ struct MangaView: View {
             }
             .onAppear {
                 viewModel.refreshReadButtonState()
+                Task {
+                    await refreshServerDownloadStatuses()
+                }
             }
             .onChange(of: editMode) { mode in
                 guard let navigationController = path.rootViewController?.navigationController
@@ -388,6 +418,15 @@ extension MangaView {
         // use equatableview to determine when to refresh the view
         // improves the scrolling performance of the list
         .equatable()
+        .overlay(alignment: .trailing) {
+            if let status = Int(chapter.key).flatMap({ serverDownloadStatuses[$0] }) {
+                Image(systemName: status == "finished" ? "server.rack" : "arrow.down.to.line.compact")
+                    .font(.caption2)
+                    .foregroundStyle(status == "finished" ? Color.green : Color.secondary)
+                    .padding(.trailing, 44)
+                    .accessibilityLabel(status == "finished" ? "Downloaded on server" : "Queued on server")
+            }
+        }
         .listRowInsets(.zero)
         .disabled(locked)
         .opacity(opacity)
@@ -455,6 +494,16 @@ extension MangaView {
                 }
             } else {
                 buttons
+            }
+        }
+
+        if SumidokuDownloads.isSumidoku(sourceKey: viewModel.manga.sourceKey) {
+            Section {
+                Button {
+                    queueServerDownloads(chapters: [chapter])
+                } label: {
+                    Label("Download to Server", systemImage: "server.rack")
+                }
             }
         }
 
@@ -595,8 +644,67 @@ extension MangaView {
             removeDownloads: {
                 showRemoveAllConfirm = true
             },
+            isSumidoku: SumidokuDownloads.isSumidoku(sourceKey: viewModel.manga.sourceKey),
+            downloadToServer: { selection in
+                switch selection {
+                    case .all:
+                        queueServerDownloads(chapters: viewModel.listedChapters)
+                    case .unread:
+                        queueServerDownloads(chapters: viewModel.listedChapters.filter {
+                            viewModel.readingHistory[$0.key]?.page != -1
+                        })
+                    case .latest:
+                        queueServerDownloads(chapters: Array(viewModel.listedChapters.prefix(10)))
+                    case .range:
+                        serverRangeText = ""
+                        showServerRangePrompt = true
+                }
+            },
             editMode: $editMode
         ).equatable()
+    }
+
+    func refreshServerDownloadStatuses() async {
+        guard SumidokuDownloads.isSumidoku(sourceKey: viewModel.manga.sourceKey) else { return }
+        serverDownloadStatuses = await SumidokuDownloads.statuses(sourceKey: viewModel.manga.sourceKey)
+    }
+
+    func queueServerDownloads(chapters: [AidokuRunner.Chapter]) {
+        let ids = chapters.compactMap { Int($0.key) }
+        guard !ids.isEmpty else {
+            serverDownloadMessage = "No chapters to queue."
+            return
+        }
+        Task {
+            do {
+                let queued = try await SumidokuDownloads.enqueue(
+                    sourceKey: viewModel.manga.sourceKey,
+                    chapterIds: ids
+                )
+                await refreshServerDownloadStatuses()
+                serverDownloadMessage = queued == 1
+                    ? "Queued 1 chapter on the server."
+                    : "Queued \(queued) chapters on the server."
+            } catch {
+                serverDownloadMessage = "Couldn't reach the server. Check that Sumidoku is running."
+            }
+        }
+    }
+
+    func queueServerRange() {
+        let text = serverRangeText.trimmingCharacters(in: .whitespaces)
+        let parts = text.split(separator: "-").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard let first = parts.first else {
+            serverDownloadMessage = "Enter a range like 1-50."
+            return
+        }
+        let low = min(first, parts.last ?? first)
+        let high = max(first, parts.last ?? first)
+        let chapters = viewModel.listedChapters.filter { chapter in
+            guard let number = chapter.chapterNumber else { return false }
+            return Double(number) >= low && Double(number) <= high
+        }
+        queueServerDownloads(chapters: chapters)
     }
 
     func downloadChapters(unread: Bool, limit: Int? = nil) {
@@ -670,6 +778,18 @@ extension MangaView {
             toolbarMarkMenu
 
             Spacer()
+
+            if SumidokuDownloads.isSumidoku(sourceKey: viewModel.manga.sourceKey) {
+                Button("To Server") {
+                    queueServerDownloads(chapters: viewModel.chapters(forKeys: selectedChapters))
+                    withAnimation {
+                        editMode = .inactive
+                    }
+                }
+                .disabled(selectedChapters.isEmpty)
+
+                Spacer()
+            }
 
             toolbarDownloadButton
         }
@@ -896,6 +1016,15 @@ private struct RightNavbarButton: View, Equatable {
     let migrate: () -> Void
     let showShareSheet: (URL) -> Void
     let removeDownloads: () -> Void
+    let isSumidoku: Bool
+    let downloadToServer: (ServerDownloadSelection) -> Void
+
+    enum ServerDownloadSelection {
+        case all
+        case unread
+        case latest
+        case range
+    }
 
     @Binding var editMode: EditMode
 
@@ -910,6 +1039,8 @@ private struct RightNavbarButton: View, Equatable {
         migrate: @escaping () -> Void,
         showShareSheet: @escaping (URL) -> Void,
         removeDownloads: @escaping () -> Void,
+        isSumidoku: Bool = false,
+        downloadToServer: @escaping (ServerDownloadSelection) -> Void = { _ in },
         editMode: Binding<EditMode>
     ) {
         self.bookmarked = viewModel.bookmarked
@@ -929,6 +1060,8 @@ private struct RightNavbarButton: View, Equatable {
         self.migrate = migrate
         self.showShareSheet = showShareSheet
         self.removeDownloads = removeDownloads
+        self.isSumidoku = isSumidoku
+        self.downloadToServer = downloadToServer
 
         self.isEditing = editMode.wrappedValue == .active
         self._editMode = editMode
@@ -978,6 +1111,24 @@ private struct RightNavbarButton: View, Equatable {
                             }
                         } label: {
                             Label(NSLocalizedString("DOWNLOAD"), systemImage: "arrow.down.circle")
+                        }
+                    }
+                    if isSumidoku {
+                        Menu {
+                            Button("All Chapters") {
+                                downloadToServer(.all)
+                            }
+                            Button("Unread Chapters") {
+                                downloadToServer(.unread)
+                            }
+                            Button("Latest 10") {
+                                downloadToServer(.latest)
+                            }
+                            Button("Custom Range...") {
+                                downloadToServer(.range)
+                            }
+                        } label: {
+                            Label("Download to Server", systemImage: "server.rack")
                         }
                     }
                     Button {
