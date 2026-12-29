@@ -438,32 +438,29 @@ extension MangaView {
         .equatable()
         .overlay(alignment: .trailing) {
             if let status = Int(chapter.key).flatMap({ serverDownloadStatuses[$0] }) {
-                let icon: String
-                let color: Color
-                let label: String
-                switch status {
-                    case "finished":
-                        icon = "server.rack"
-                        color = .green
-                        label = "Downloaded on server"
-                    case "error":
-                        icon = "exclamationmark.triangle.fill"
-                        color = .red
-                        label = "Server download failed"
-                    case "downloading":
-                        icon = "arrow.down.circle.fill"
-                        color = .blue
-                        label = "Downloading on server"
-                    default:
-                        icon = "arrow.down.to.line.compact"
-                        color = .secondary
-                        label = "Queued on server"
-                }
-                Image(systemName: icon)
+                Image(systemName: status == "finished"
+                    ? "server.rack"
+                    : status == "error"
+                        ? "exclamationmark.triangle.fill"
+                        : status == "downloading"
+                            ? "arrow.down.circle.fill"
+                            : "arrow.down.to.line.compact")
                     .font(.caption2)
-                    .foregroundStyle(color)
+                    .foregroundStyle(status == "finished"
+                        ? Color.green
+                        : status == "error"
+                            ? Color.red
+                            : status == "downloading"
+                                ? Color.blue
+                                : Color.secondary)
                     .padding(.trailing, 44)
-                    .accessibilityLabel(label)
+                    .accessibilityLabel(status == "finished"
+                        ? "Downloaded on server"
+                        : status == "error"
+                            ? "Server download failed"
+                            : status == "downloading"
+                                ? "Downloading on server"
+                                : "Queued on server")
             }
         }
         .listRowInsets(.zero)
