@@ -10,11 +10,10 @@ import UIKit
 
 extension iOSVersion {
     public static let v27 = iOSVersion {
-        let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-        if major > 27 {
+        if #available(iOS 28, *) {
             return .past
         }
-        if major == 27 {
+        if #available(iOS 27, *) {
             return .current
         }
         return .future

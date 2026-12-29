@@ -116,6 +116,12 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
         scrollView.panGestureRecognizer.addTarget(self, action: #selector(handleAutoScrollPan(_:)))
         scrollNode.insetsLayoutMarginsFromSafeArea = false
 
+        if #available(iOS 27.0, *) {
+            scrollView.topEdgeEffect.style = .soft
+            scrollView.bottomEdgeEffect.style = .soft
+            collectionNode.view.topEdgeEffect.isHidden = true
+            collectionNode.view.bottomEdgeEffect.isHidden = true
+        }
 
         collectionNode.contentInset = .zero
         collectionNode.showsVerticalScrollIndicator = false
