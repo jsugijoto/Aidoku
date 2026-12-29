@@ -46,6 +46,7 @@ class ReaderWebtoonPageNode: BaseObservingCellNode {
         set { dictionaryOverlayController.onLookup = newValue }
     }
     private let dictionaryOverlayController = DictionaryOverlayController()
+    private let translationOverlay = TranslationOverlayController()
 
     private var _textRecognizer: Any?
     @available(iOS 18.0, *)
@@ -129,6 +130,9 @@ class ReaderWebtoonPageNode: BaseObservingCellNode {
         if needsDictionaryOverlayRender {
             renderDictionaryOverlaysIfNeeded()
         }
+        Task { @MainActor [weak self] in
+            self?.translationOverlay.layoutChanged()
+        }
     }
 
     override func didEnterPreloadState() {
@@ -164,6 +168,9 @@ class ReaderWebtoonPageNode: BaseObservingCellNode {
         cancelDictionaryTextAnalysis()
         clearDisplayedImage()
         clearDictionaryOverlays()
+        Task { @MainActor [weak self] in
+            self?.translationOverlay.clear()
+        }
         hasScheduledDictionaryTextAnalysis = false
         needsDictionaryOverlayRender = false
 
@@ -551,6 +558,13 @@ extension ReaderWebtoonPageNode {
                     hasScheduledDictionaryTextAnalysis = true
                     scheduleDictionaryTextAnalysis()
                 }
+
+                translationOverlay.imageView = imageNode.view
+                translationOverlay.presenter = delegate
+                translationOverlay.setPage(
+                    image: image,
+                    pageIdentity: page.imageURL ?? String(page.hashValue)
+                )
             }
         } else if let text {
             progressNode.isHidden = true

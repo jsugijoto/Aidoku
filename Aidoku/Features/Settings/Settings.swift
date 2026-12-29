@@ -90,6 +90,15 @@ enum Settings {
             }
         }() + [
             .init(
+                title: "Translation",
+                value: .page(.init(
+                    items: translationSettings,
+                    inlineTitle: true,
+                    icon: .system(name: "character.bubble.fill", color: "purple"),
+                    info: "Translate manga pages in the reader with your own Google Cloud Translation or DeepL API key. Text is read on-device, only the text is sent for translation."
+                ))
+            ),
+            .init(
                 key: "Tracking",
                 title: NSLocalizedString("TRACKING"),
                 value: .page(.init(
@@ -696,6 +705,84 @@ extension Settings {
             ))
         )
     ]
+
+    private static var translationSettings: [Setting] {
+        let used = AppSettings.translation.charactersUsedThisMonth
+        let usageText = "Used about \(used.formatted()) characters this month. Google's free tier is 500,000 characters a month. Translated pages are cached, so re-reading doesn't use quota."
+        return [
+            .init(value: .group(.init(
+                footer: "Shows a translate button on reader pages. Tap it to overlay translated text, tap again or tap the overlay to see the original.",
+                items: [
+                    .init(
+                        key: AppSettings.translation.enable.key,
+                        title: "Page Translation",
+                        value: .toggle(.init())
+                    ),
+                    .init(
+                        key: AppSettings.translation.autoTranslate.key,
+                        title: "Auto-Translate Pages",
+                        requires: AppSettings.translation.enable.key,
+                        value: .toggle(.init(subtitle: "Translate every page as it loads. Uses more quota."))
+                    )
+                ]
+            ))),
+            .init(value: .group(.init(
+                footer: usageText,
+                items: [
+                    .init(
+                        key: AppSettings.translation.provider.key,
+                        title: "Provider",
+                        value: .select(.init(
+                            values: ["google", "deepl"],
+                            titles: ["Google Cloud Translation", "DeepL"]
+                        ))
+                    ),
+                    .init(
+                        key: AppSettings.translation.googleAPIKey.key,
+                        title: "Google API Key",
+                        requires: "Translation.provider==google",
+                        value: .text(.init(
+                            placeholder: "API key",
+                            autocapitalizationType: UITextAutocapitalizationType.none.rawValue,
+                            returnKeyType: UIReturnKeyType.done.rawValue,
+                            autocorrectionDisabled: true,
+                            secure: true
+                        ))
+                    ),
+                    .init(
+                        key: AppSettings.translation.deeplAPIKey.key,
+                        title: "DeepL API Key",
+                        requires: "Translation.provider==deepl",
+                        value: .text(.init(
+                            placeholder: "API key",
+                            autocapitalizationType: UITextAutocapitalizationType.none.rawValue,
+                            returnKeyType: UIReturnKeyType.done.rawValue,
+                            autocorrectionDisabled: true,
+                            secure: true
+                        ))
+                    )
+                ]
+            ))),
+            .init(value: .group(.init(items: [
+                .init(
+                    key: AppSettings.translation.sourceLanguage.key,
+                    title: "Source Language",
+                    value: .select(.init(
+                        values: ["auto", "ja", "ko", "zh", "en"],
+                        titles: ["Auto-detect", "Japanese", "Korean", "Chinese", "English"]
+                    ))
+                ),
+                .init(
+                    key: AppSettings.translation.targetLanguage.key,
+                    title: "Target Language",
+                    value: .select(.init(
+                        values: ["en", "ja", "ko", "zh", "es", "fr", "de"],
+                        titles: ["English", "Japanese", "Korean", "Chinese", "Spanish", "French", "German"]
+                    ))
+                )
+            ])))
+        ]
+    }
 
     private static let dictionarySettings: [Setting] = [
         .init(

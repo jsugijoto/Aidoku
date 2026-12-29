@@ -57,6 +57,8 @@ class ReaderPageView: UIView {
 
     private var completion: ((Bool) -> Void)?
 
+    let translationOverlay = TranslationOverlayController()
+
     // MARK: - Reload functionality properties
     private var currentPage: Page?
     private var currentImageRequest: ImageRequest?
@@ -104,6 +106,9 @@ class ReaderPageView: UIView {
         imageView.addSubview(dictionaryOverlayContainerView)
         dictionaryOverlayController.containerView = dictionaryOverlayContainerView
 
+        translationOverlay.imageView = imageView
+        translationOverlay.presenter = parent
+
         imageWidthConstraint = imageView.widthAnchor.constraint(equalTo: widthAnchor)
         imageWidthConstraint?.isActive = true
     }
@@ -133,6 +138,7 @@ class ReaderPageView: UIView {
         if needsDictionaryOverlayRender {
             renderDictionaryOverlaysIfNeeded()
         }
+        translationOverlay.layoutChanged()
     }
 }
 
@@ -477,6 +483,11 @@ extension ReaderPageView {
         fixImageSize()
         startLiveTextAnalysis()
         scheduleDictionaryTextAnalysis()
+        translationOverlay.presenter = parent
+        translationOverlay.setPage(
+            image: image,
+            pageIdentity: currentPage?.imageURL ?? currentPage.map { String($0.hashValue) }
+        )
     }
 }
 
