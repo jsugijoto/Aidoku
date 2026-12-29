@@ -11,6 +11,7 @@ struct SumidokuServerSource: Decodable, Sendable {
     let name: String
     let languages: [String]?
     let enabled: Bool?
+    let contentRating: Int?
 
     var displayName: String {
         let language = languages?.first ?? ""
@@ -30,7 +31,136 @@ struct SumidokuListing: Decodable, Sendable {
 struct SumidokuFilter: Decodable, Sendable {
     let id: String
     let type: String
+    let title: String?
     let options: [String]?
+    let ids: [String]?
+    let placeholder: String?
+    let name: String?
+    let text: String?
+    let canAscend: Bool?
+    let canExclude: Bool?
+    let isGenre: Bool?
+    let usesTagStyle: Bool?
+    let hideFromHeader: Bool?
+    let defaultIncluded: [String]?
+    let defaultExcluded: [String]?
+    let min: Float?
+    let max: Float?
+    let decimal: Bool?
+    // sort default is an object, select/check defaults are scalars,
+    // so decode the raw value and pick out what applies
+    let defaultValue: SumidokuFilterDefault?
+
+    enum CodingKeys: String, CodingKey {
+        case id, type, title, options, ids, placeholder, name, text
+        case canAscend = "can_ascend"
+        case canExclude = "can_exclude"
+        case isGenre = "is_genre"
+        case usesTagStyle = "uses_tag_style"
+        case hideFromHeader = "hide_from_header"
+        case defaultIncluded = "default_included"
+        case defaultExcluded = "default_excluded"
+        case min, max, decimal
+        case defaultValue = "default"
+    }
+}
+
+enum SumidokuFilterDefault: Decodable, Sendable {
+    case sort(index: Int, ascending: Bool)
+    case string(String)
+    case bool(Bool)
+    case number(Double)
+
+    private enum CodingKeys: String, CodingKey {
+        case index, ascending
+    }
+
+    init(from decoder: Decoder) throws {
+        if let container = try? decoder.container(keyedBy: CodingKeys.self),
+           let index = try? container.decode(Int.self, forKey: .index) {
+            self = .sort(
+                index: index,
+                ascending: (try? container.decode(Bool.self, forKey: .ascending)) ?? false
+            )
+            return
+        }
+        let single = try decoder.singleValueContainer()
+        if let value = try? single.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? single.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? single.decode(Double.self) {
+            self = .number(value)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: single,
+                debugDescription: "unsupported filter default"
+            )
+        }
+    }
+
+    var stringValue: String? {
+        switch self {
+            case let .string(value): value
+            case let .number(value): value == value.rounded() ? String(Int(value)) : String(value)
+            default: nil
+        }
+    }
+
+    var boolValue: Bool? {
+        if case let .bool(value) = self { value } else { nil }
+    }
+}
+
+// filter values in the shape sumidoku forwards to the source
+enum SumidokuFilterValue: Encodable, Sendable {
+    case text(id: String, value: String)
+    case sort(id: String, index: Int, ascending: Bool)
+    case check(id: String, value: Int)
+    case select(id: String, value: String)
+    case multiselect(id: String, included: [String], excluded: [String])
+    case range(id: String, from: Float?, to: Float?)
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+            case let .text(id, value):
+                try container.encode(TextValue(id: id, value: value), forKey: .text)
+            case let .sort(id, index, ascending):
+                try container.encode(SortValue(id: id, index: index, ascending: ascending), forKey: .sort)
+            case let .check(id, value):
+                try container.encode(CheckValue(id: id, value: value), forKey: .check)
+            case let .select(id, value):
+                try container.encode(SelectValue(id: id, value: value), forKey: .select)
+            case let .multiselect(id, included, excluded):
+                try container.encode(
+                    MultiSelectValue(id: id, included: included, excluded: excluded),
+                    forKey: .multiselect
+                )
+            case let .range(id, from, to):
+                try container.encode(RangeValue(id: id, from: from, to: to), forKey: .range)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case text = "Text"
+        case sort = "Sort"
+        case check = "Check"
+        case select = "Select"
+        case multiselect = "MultiSelect"
+        case range = "Range"
+    }
+
+    private struct TextValue: Encodable { let id: String; let value: String }
+    private struct SortValue: Encodable { let id: String; let index: Int; let ascending: Bool }
+    private struct CheckValue: Encodable { let id: String; let value: Int }
+    private struct SelectValue: Encodable { let id: String; let value: String }
+    private struct MultiSelectValue: Encodable {
+        let id: String
+        let included: [String]
+        let excluded: [String]
+    }
+    private struct RangeValue: Encodable { let id: String; let from: Float?; let to: Float? }
 }
 
 struct SumidokuMangaPage: Decodable, Sendable {
@@ -100,6 +230,18 @@ struct SumidokuManga: Decodable, Sendable {
         } else {
             "s:\(sourceId ?? 0):\(key)"
         }
+    }
+
+    // adult enough to hide when the hide 18+ setting is on: nsfw
+    // rating, or an adult tag on sources that don't rate entries
+    var isAdult: Bool {
+        if contentRating == "NSFW" {
+            return true
+        }
+        let adultTags: Set<String> = [
+            "adult", "hentai", "pornographic", "erotica", "smut", "mature", "18+", "r18"
+        ]
+        return (tags ?? []).contains { adultTags.contains($0.lowercased()) }
     }
 
     func intoManga(sourceKey: String, baseUrl: URL, keyOverride: String? = nil) -> AidokuRunner.Manga {

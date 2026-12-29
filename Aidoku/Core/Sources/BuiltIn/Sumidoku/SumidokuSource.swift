@@ -54,6 +54,9 @@ actor SumidokuSourceRunner: Runner {
 
     private var name: String
     private var server: String
+    // last source picked in search, so the filter list can show
+    // that source's own filters
+    private var selectedSearchSource: String?
 
     init(sourceKey: String, name: String, server: String) {
         self.sourceKey = sourceKey
@@ -62,9 +65,33 @@ actor SumidokuSourceRunner: Runner {
         self.server = server
     }
 
+    private var hideAdult: Bool {
+        UserDefaults.standard.object(forKey: "\(sourceKey).hideAdult") as? Bool ?? true
+    }
+
+    private var englishOnly: Bool {
+        UserDefaults.standard.object(forKey: "\(sourceKey).englishOnly") as? Bool ?? true
+    }
+
     private func getServerSources() async throws -> [SumidokuServerSource] {
         let sources: [SumidokuServerSource] = try await helper.request(path: "api/v1/sources")
-        return sources.filter { $0.enabled ?? true }
+        return sources.filter { source in
+            guard source.enabled ?? true else { return false }
+            if englishOnly {
+                let languages = source.languages ?? []
+                // multi-language sources stay: the server-side
+                // language setting defaults to english for them
+                if !languages.isEmpty && !languages.contains("en") {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private func visible(_ entries: [SumidokuManga]) -> [SumidokuManga] {
+        guard hideAdult else { return entries }
+        return entries.filter { !$0.isAdult }
     }
 
 
@@ -123,21 +150,10 @@ actor SumidokuSourceRunner: Runner {
             guard parts.count == 3, let index = Int(parts[2]) else {
                 throw SourceError.message("INVALID_LISTING")
             }
-            struct SortValue: Encodable, Sendable {
-                let id: String
-                let index: Int
-                let ascending: Bool
-            }
-            struct SortFilter: Encodable, Sendable {
-                let sort: SortValue
-                enum CodingKeys: String, CodingKey {
-                    case sort = "Sort"
-                }
-            }
             struct SearchBody: Encodable, Sendable {
                 let query: String?
                 let page: Int
-                let filters: [SortFilter]
+                let filters: [SumidokuFilterValue]
             }
             return try await helper.request(
                 path: "api/v1/sources/\(sourceId)/search",
@@ -145,7 +161,7 @@ actor SumidokuSourceRunner: Runner {
                 body: SearchBody(
                     query: nil,
                     page: page,
-                    filters: [.init(sort: .init(id: String(parts[1]), index: index, ascending: false))]
+                    filters: [.sort(id: String(parts[1]), index: index, ascending: false)]
                 )
             )
         }
@@ -197,7 +213,7 @@ actor SumidokuSourceRunner: Runner {
             page: page
         )
         return .init(
-            entries: result.entries.map { $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl) },
+            entries: visible(result.entries).map { $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl) },
             hasNextPage: result.hasNextPage ?? false
         )
     }
@@ -213,6 +229,7 @@ actor SumidokuSourceRunner: Runner {
         let sources = try await getServerSources()
         let baseUrl = try helper.getConfiguredServer()
         var perSource: [[HomeComponent]?] = Array(repeating: nil, count: sources.count)
+        let hideAdult = hideAdult
         await withTaskGroup(of: (Int, [HomeComponent]?).self) { [helper, sourceKey] taskGroup in
             for (index, source) in sources.enumerated() {
                 taskGroup.addTask {
@@ -241,9 +258,11 @@ actor SumidokuSourceRunner: Runner {
                         components.append(.init(
                             title: first.name,
                             value: .scroller(
-                                entries: result.entries.map {
-                                    $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl).intoLink()
-                                },
+                                entries: result.entries
+                                    .filter { !hideAdult || !$0.isAdult }
+                                    .map {
+                                        $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl).intoLink()
+                                    },
                                 listing: .init(
                                     id: "\(source.id)|\(first.id)",
                                     name: first.name,
@@ -272,6 +291,7 @@ actor SumidokuSourceRunner: Runner {
 
         let baseUrl = try helper.getConfiguredServer()
         var sections: [HomeComponent?] = Array(repeating: nil, count: options.count)
+        let hideAdult = hideAdult
         await withTaskGroup(of: (Int, HomeComponent?).self) { [helper, sourceKey] taskGroup in
             for (index, option) in options.enumerated() {
                 taskGroup.addTask {
@@ -288,9 +308,11 @@ actor SumidokuSourceRunner: Runner {
                     return (index, .init(
                         title: name,
                         value: .scroller(
-                            entries: result.entries.map {
-                                $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl).intoLink()
-                            },
+                            entries: result.entries
+                                .filter { !hideAdult || !$0.isAdult }
+                                .map {
+                                    $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl).intoLink()
+                                },
                             listing: .init(
                                 id: "\(sourceId)|\(option.id)",
                                 name: name,
@@ -317,9 +339,14 @@ actor SumidokuSourceRunner: Runner {
         return .init(components: [filters] + sections.compactMap { $0 })
     }
 
+    // source picker on top, then the picked source's own filters
+    // (genres, status, type, rating, sort...) straight from the
+    // server. ids are prefixed with the source id so stale values
+    // from another source never get applied. all sources gets
+    // just the picker, there are no common filters to fake
     func getSearchFilters() async throws -> [AidokuRunner.Filter] {
         let sources = try await getServerSources()
-        return [
+        var filters: [AidokuRunner.Filter] = [
             .init(
                 id: "source",
                 title: NSLocalizedString("SOURCE"),
@@ -329,6 +356,104 @@ actor SumidokuSourceRunner: Runner {
                 ))
             )
         ]
+        let selectedId = selectedSearchSource.flatMap(Int.init) ?? sources.first?.id
+        guard selectedSearchSource != "all", let selectedId,
+              sources.contains(where: { $0.id == selectedId })
+        else {
+            return filters
+        }
+        let serverFilters: [SumidokuFilter] = (try? await helper.request(
+            path: "api/v1/sources/\(selectedId)/filters"
+        )) ?? []
+        filters.append(contentsOf: serverFilters.compactMap { Self.intoFilter($0, sourceId: selectedId) })
+        return filters
+    }
+
+    static func intoFilter(_ filter: SumidokuFilter, sourceId: Int) -> AidokuRunner.Filter? {
+        let id = "\(sourceId)|\(filter.id)"
+        let title = filter.title ?? filter.name
+        let options = filter.options ?? []
+        let value: AidokuRunner.Filter.Value
+        switch filter.type {
+            case "text":
+                value = .text(placeholder: filter.placeholder)
+            case "sort":
+                guard !options.isEmpty else { return nil }
+                var defaultValue: AidokuRunner.Filter.SortDefault?
+                if case let .sort(index, ascending) = filter.defaultValue {
+                    defaultValue = .init(index: index, ascending: ascending)
+                }
+                value = .sort(
+                    canAscend: filter.canAscend ?? false,
+                    options: options,
+                    defaultValue: defaultValue
+                )
+            case "check":
+                value = .check(
+                    name: filter.name ?? filter.title,
+                    canExclude: filter.canExclude ?? false,
+                    defaultValue: filter.defaultValue?.boolValue
+                )
+            case "select":
+                guard !options.isEmpty else { return nil }
+                value = .select(.init(
+                    isGenre: filter.isGenre ?? false,
+                    usesTagStyle: filter.usesTagStyle,
+                    options: options,
+                    ids: filter.ids,
+                    defaultValue: filter.defaultValue?.stringValue
+                ))
+            case "multi-select":
+                guard !options.isEmpty else { return nil }
+                value = .multiselect(.init(
+                    isGenre: filter.isGenre ?? false,
+                    canExclude: filter.canExclude ?? false,
+                    usesTagStyle: filter.usesTagStyle,
+                    options: options,
+                    ids: filter.ids,
+                    defaultIncluded: filter.defaultIncluded,
+                    defaultExcluded: filter.defaultExcluded
+                ))
+            case "note":
+                guard let text = filter.text, !text.isEmpty else { return nil }
+                value = .note(text)
+            case "range":
+                value = .range(min: filter.min, max: filter.max, decimal: filter.decimal ?? false)
+            default:
+                return nil
+        }
+        return .init(id: id, title: title, hideFromHeader: filter.hideFromHeader, value: value)
+    }
+
+    // aidoku filter values for one server source, in server shape.
+    // values prefixed for a different source are dropped
+    static func serverFilterValues(
+        _ filters: [AidokuRunner.FilterValue],
+        sourceId: Int
+    ) -> [SumidokuFilterValue] {
+        let prefix = "\(sourceId)|"
+        return filters.compactMap { filter in
+            guard filter.id.hasPrefix(prefix) else { return nil }
+            let id = String(filter.id.dropFirst(prefix.count))
+            switch filter {
+                case let .text(_, value):
+                    return value.isEmpty ? nil : .text(id: id, value: value)
+                case let .sort(value):
+                    return .sort(id: id, index: Int(value.index), ascending: value.ascending)
+                case let .check(_, value):
+                    return value == 0 ? nil : .check(id: id, value: value)
+                case let .select(_, value):
+                    return .select(id: id, value: value)
+                case let .multiselect(_, included, excluded):
+                    let included = included.filter { !$0.isEmpty }
+                    let excluded = excluded.filter { !$0.isEmpty }
+                    return included.isEmpty && excluded.isEmpty
+                        ? nil
+                        : .multiselect(id: id, included: included, excluded: excluded)
+                case let .range(_, from, to):
+                    return from == nil && to == nil ? nil : .range(id: id, from: from, to: to)
+            }
+        }
     }
 
     func getSearchMangaList(query: String?, page: Int, filters: [AidokuRunner.FilterValue]) async throws -> AidokuRunner.MangaPageResult {
@@ -347,12 +472,18 @@ actor SumidokuSourceRunner: Runner {
                 }
             }
         }
+        if let selected, selected != selectedSearchSource {
+            selectedSearchSource = selected
+            // filter list shows this source's own filters now
+            NotificationCenter.default.post(name: .init("refresh-filters"), object: nil)
+        }
         let query = (query?.trimmingCharacters(in: .whitespaces).isEmpty ?? true) ? nil : query
         let baseUrl = try helper.getConfiguredServer()
 
         struct SearchBody: Encodable, Sendable {
             let query: String?
             let page: Int
+            let filters: [SumidokuFilterValue]
         }
         struct GlobalSearchBody: Encodable, Sendable {
             let query: String
@@ -371,30 +502,87 @@ actor SumidokuSourceRunner: Runner {
                 body: GlobalSearchBody(query: query, page: page, sourceIds: sourceIds)
             )
             return .init(
-                entries: result.sources.flatMap { section in
-                    (section.entries ?? []).map { $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl) }
-                },
+                entries: visible(result.sources.flatMap { $0.entries ?? [] })
+                    .map { $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl) },
                 hasNextPage: result.sources.contains { $0.hasNextPage ?? false }
             )
         }
 
+        let sources = try await getServerSources()
         let sourceId: Int
-        if let selected, let parsed = Int(selected) {
+        if let selected, let parsed = Int(selected), sources.contains(where: { $0.id == parsed }) {
             sourceId = parsed
-        } else if let first = try await getServerSources().first {
+        } else if let first = sources.first {
             sourceId = first.id
         } else {
             throw SourceError.message("NO_SOURCES_ON_SERVER")
         }
+        var serverFilters = Self.serverFilterValues(filters, sourceId: sourceId)
+        if hideAdult {
+            serverFilters = await adultExclusions(sourceId: sourceId, existing: serverFilters)
+        }
         let result: SumidokuMangaPage = try await helper.request(
             path: "api/v1/sources/\(sourceId)/search",
             method: "POST",
-            body: SearchBody(query: query, page: page)
+            body: SearchBody(query: query, page: page, filters: serverFilters)
         )
         return .init(
-            entries: result.entries.map { $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl) },
+            entries: visible(result.entries).map { $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl) },
             hasNextPage: result.hasNextPage ?? false
         )
+    }
+
+    // hide 18+ at the source too where the source can: exclude
+    // adult genres, and on mangadex-style rating filters only ask
+    // for safe/suggestive unless the user picked ratings themself.
+    // entry-level filtering still runs on whatever comes back
+    private func adultExclusions(
+        sourceId: Int,
+        existing: [SumidokuFilterValue]
+    ) async -> [SumidokuFilterValue] {
+        let serverFilters: [SumidokuFilter] = (try? await helper.request(
+            path: "api/v1/sources/\(sourceId)/filters"
+        )) ?? []
+        var result = existing
+        let adultNames: Set<String> = ["adult", "hentai", "pornographic", "erotica", "smut"]
+        for filter in serverFilters {
+            let options = filter.options ?? []
+            let ids = filter.ids ?? options
+            let alreadySet = result.contains { value in
+                switch value {
+                    case let .text(id, _), let .sort(id, _, _), let .check(id, _),
+                         let .select(id, _), let .multiselect(id, _, _), let .range(id, _, _):
+                        id == filter.id
+                }
+            }
+            if filter.type == "multi-select", filter.canExclude == true {
+                let adultIds = zip(options, ids)
+                    .filter { adultNames.contains($0.0.lowercased()) }
+                    .map(\.1)
+                if !adultIds.isEmpty {
+                    if alreadySet {
+                        result = result.map { value in
+                            if case let .multiselect(id, included, excluded) = value, id == filter.id {
+                                let kept = adultIds.filter { !included.contains($0) && !excluded.contains($0) }
+                                return .multiselect(id: id, included: included, excluded: excluded + kept)
+                            }
+                            return value
+                        }
+                    } else {
+                        result.append(.multiselect(id: filter.id, included: [], excluded: adultIds))
+                    }
+                }
+            }
+            if filter.id == "rating", filter.type == "multi-select", !alreadySet {
+                let safeIds = zip(options, ids)
+                    .filter { ["safe", "suggestive"].contains($0.0.lowercased()) }
+                    .map(\.1)
+                if !safeIds.isEmpty, safeIds.count < options.count {
+                    result.append(.multiselect(id: filter.id, included: safeIds, excluded: []))
+                }
+            }
+        }
+        return result
     }
 
     // series from listings/search aren't registered on the server yet,
@@ -529,7 +717,9 @@ actor SumidokuSourceRunner: Runner {
         // toggles that default on
         UserDefaults.standard.register(defaults: [
             "\(sourceKey).addToLibrary": true,
-            "\(sourceKey).progressWriteBack": true
+            "\(sourceKey).progressWriteBack": true,
+            "\(sourceKey).hideAdult": true,
+            "\(sourceKey).englishOnly": true
         ])
 
         var settings: [Setting] = [
@@ -603,6 +793,18 @@ actor SumidokuSourceRunner: Runner {
                             key: "progressWriteBack",
                             title: "SUMIDOKU_PROGRESS_WRITE_BACK",
                             value: .toggle(.init(subtitle: "SUMIDOKU_PROGRESS_WRITE_BACK_INFO"))
+                        ),
+                        .init(
+                            key: "hideAdult",
+                            title: "SUMIDOKU_HIDE_ADULT",
+                            refreshes: ["listings", "content", "filters"],
+                            value: .toggle(.init(subtitle: "SUMIDOKU_HIDE_ADULT_INFO"))
+                        ),
+                        .init(
+                            key: "englishOnly",
+                            title: "SUMIDOKU_ENGLISH_ONLY",
+                            refreshes: ["listings", "content", "filters"],
+                            value: .toggle(.init(subtitle: "SUMIDOKU_ENGLISH_ONLY_INFO"))
                         )
                     ]
                 ))

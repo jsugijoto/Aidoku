@@ -339,6 +339,10 @@
 "SUMIDOKU_ADD_TO_LIBRARY_INFO" = "Opening a series adds it to your Sumidoku library so new chapters get downloaded.";
 "SUMIDOKU_PROGRESS_WRITE_BACK" = "Sync Reading Progress";
 "SUMIDOKU_PROGRESS_WRITE_BACK_INFO" = "Send your page progress back to the Sumidoku server while reading.";
+"SUMIDOKU_HIDE_ADULT" = "Hide 18+ Content";
+"SUMIDOKU_HIDE_ADULT_INFO" = "Filter out adult-rated series and adult genres in browse and search.";
+"SUMIDOKU_ENGLISH_ONLY" = "English Only";
+"SUMIDOKU_ENGLISH_ONLY_INFO" = "Only show sources that publish in English.";
 "ALL_SOURCES" = "All sources";
 "SOURCE" = "Source";
 "STATUS_LICENSED" = "Licensed";
