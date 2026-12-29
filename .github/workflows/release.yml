@@ -25,7 +25,8 @@ jobs:
 
       - name: Build
         run: |
-          xcodebuild -version
+          echo "::notice::xcode: $(xcodebuild -version 2>&1 | tr '\n' ' ')"
+          echo "::notice::developer dir: $(xcode-select -p 2>&1)"
           set -o pipefail
           xcodebuild -scheme "Aidoku" -configuration Release archive \
             -archivePath build/Aidoku.xcarchive \
