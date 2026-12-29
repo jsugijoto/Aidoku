@@ -109,6 +109,65 @@ actor SumidokuSourceRunner: Runner {
         )
     }
 
+    // a source tab shows its built-in listings (popular, hot, ranking...)
+    // as filter buttons on top plus a preview row each, instead of
+    // flattening every listing into the top tab bar. tapping a button
+    // or a row title opens that listing full screen
+    func getListingHome(listing: AidokuRunner.Listing) async throws -> Home? {
+        let parts = listing.id.split(separator: "|", maxSplits: 1)
+        guard parts.count == 2 else { return nil }
+        let sourceId = String(parts[0])
+        let sourceListings: [SumidokuListing] = try await helper.request(
+            path: "api/v1/sources/\(sourceId)/listings"
+        )
+        guard sourceListings.count > 1 else { return nil }
+
+        let baseUrl = try helper.getConfiguredServer()
+        var sections: [HomeComponent?] = Array(repeating: nil, count: sourceListings.count)
+        await withTaskGroup(of: (Int, HomeComponent?).self) { [helper, sourceKey] taskGroup in
+            for (index, sourceListing) in sourceListings.enumerated() {
+                taskGroup.addTask {
+                    let listingId = sourceListing.id
+                        .addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? sourceListing.id
+                    let result: SumidokuMangaPage? = try? await helper.request(
+                        path: "api/v1/sources/\(sourceId)/listings/\(listingId)?page=1"
+                    )
+                    guard let result, !result.entries.isEmpty else {
+                        return (index, nil)
+                    }
+                    let name = sourceListing.name ?? sourceListing.id
+                    return (index, .init(
+                        title: name,
+                        value: .scroller(
+                            entries: result.entries.map {
+                                $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl).intoLink()
+                            },
+                            listing: .init(
+                                id: "\(sourceId)|\(sourceListing.id)",
+                                name: name,
+                                kind: sourceListing.kind == "list" ? .list : .default
+                            )
+                        )
+                    ))
+                }
+            }
+            for await (index, section) in taskGroup {
+                sections[index] = section
+            }
+        }
+
+        let filters = HomeComponent(
+            title: nil,
+            value: .filters(sourceListings.map { sourceListing in
+                .init(
+                    title: sourceListing.name ?? sourceListing.id,
+                    values: [.select(id: "listing", value: "\(sourceId)|\(sourceListing.id)")]
+                )
+            })
+        )
+        return .init(components: [filters] + sections.compactMap { $0 })
+    }
+
     func getSearchFilters() async throws -> [AidokuRunner.Filter] {
         let sources = try await getServerSources()
         return [
@@ -126,8 +185,17 @@ actor SumidokuSourceRunner: Runner {
     func getSearchMangaList(query: String?, page: Int, filters: [AidokuRunner.FilterValue]) async throws -> AidokuRunner.MangaPageResult {
         var selected: String?
         for filter in filters {
-            if case let .select(id, value) = filter, id == "source", !value.isEmpty {
-                selected = value
+            if case let .select(id, value) = filter, !value.isEmpty {
+                if id == "listing" {
+                    // from the listing filter buttons on a source tab
+                    return try await getMangaList(
+                        listing: .init(id: value, name: ""),
+                        page: page
+                    )
+                }
+                if id == "source" {
+                    selected = value
+                }
             }
         }
         let query = (query?.trimmingCharacters(in: .whitespaces).isEmpty ?? true) ? nil : query

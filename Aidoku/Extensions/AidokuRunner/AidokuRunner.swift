@@ -121,9 +121,11 @@ extension AidokuRunner.Source {
 
     /// Attempt to get a custom Home-like layout for listings.
     /// Returns nil if source doesn't provide custom Home-like layout.
-    /// For now, only used internally by KomgaSourceRunner
+    /// For now, only used internally by KomgaSourceRunner and SumidokuSourceRunner
     func getListingHome(listing: AidokuRunner.Listing) async throws -> Home? {
         if let runner = runner as? KomgaSourceRunner {
+            try await runner.getListingHome(listing: listing)
+        } else if let runner = runner as? SumidokuSourceRunner {
             try await runner.getListingHome(listing: listing)
         } else {
             nil
