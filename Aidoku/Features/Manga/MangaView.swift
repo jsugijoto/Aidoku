@@ -69,6 +69,8 @@ struct MangaView: View {
 
                 serverDownloadBanner
 
+                upcomingChapterLine
+
                 if let error = viewModel.error {
                     ErrorView(
                         error: error,
@@ -775,6 +777,32 @@ extension MangaView {
             .listRowInsets(.zero)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
+        }
+    }
+
+    // expected next chapter from upload cadence, sumidoku series only
+    @ViewBuilder
+    var upcomingChapterLine: some View {
+        if SumidokuDownloads.isSumidoku(sourceKey: viewModel.manga.sourceKey) {
+            let dates = viewModel.listedChapters.compactMap(\.dateUploaded)
+            if let estimate = SumidokuUpcoming.estimate(
+                dates: dates,
+                completed: viewModel.manga.status == .completed
+            ) {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar.badge.clock")
+                        .foregroundStyle(estimate.isOverdue ? .orange : .secondary)
+                    Text(estimate.summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 6)
+                .listRowInsets(.zero)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
         }
     }
 
