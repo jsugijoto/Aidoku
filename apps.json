@@ -28,6 +28,15 @@
       "versions": [
         {
           "version": "0.9.1",
+          "buildVersion": "1024",
+          "date": "2026-12-29",
+          "localizedDescription": "Aidoku with a built-in Sumidoku source.",
+          "downloadURL": "https://github.com/jsugijoto/Aidoku/releases/download/v0.9.1-sumidoku.1024/AidokuPlus-v0.9.1-sumidoku.1024.ipa",
+          "size": 14922681,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "0.9.1",
           "buildVersion": "1023",
           "date": "2026-12-29",
           "localizedDescription": "Aidoku with a built-in Sumidoku source.",
