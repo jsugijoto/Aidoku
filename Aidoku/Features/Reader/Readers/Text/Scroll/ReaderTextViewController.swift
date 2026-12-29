@@ -83,9 +83,6 @@ class ReaderTextViewController: BaseViewController {
         scrollView.delegate = self
         scrollView.alwaysBounceVertical = true
         scrollView.contentInsetAdjustmentBehavior = .never
-        if #available(iOS 27.0, *) {
-            scrollView.topEdgeEffect.style = .soft
-        }
         return scrollView
     }()
 

@@ -240,11 +240,7 @@ private final class YearInReviewPageController: UIPageViewController {
         super.viewDidLayoutSubviews()
 
         let usesVerticalBar: Bool
-        if #available(iOS 27.1, *) {
-            usesVerticalBar = traitCollection.verticalBarEdge != .unspecified
-        } else {
-            usesVerticalBar = false
-        }
+        usesVerticalBar = false
         Task { @MainActor [weak self] in
             guard let self, !self.view.bounds.isEmpty else { return }
             var frame = CGRect(

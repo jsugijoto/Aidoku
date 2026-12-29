@@ -67,11 +67,7 @@ struct YearlyMonthChartView: View {
                 {
                     let value = data.value(for: month)
                     AxisValueLabel(anchor: .top) {
-                        let xOffset: CGFloat = if #available(iOS 27.0, *) {
-                            -8
-                        } else {
-                            0
-                        }
+                        let xOffset: CGFloat = 0
                         Text(month.axisLabel)
                             .font(.caption2.weight(.semibold))
                             .offset(x: xOffset, y: 2)
