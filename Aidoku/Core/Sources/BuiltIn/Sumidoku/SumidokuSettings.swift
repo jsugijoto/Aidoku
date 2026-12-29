@@ -281,7 +281,7 @@ extension SumidokuSourceRunner {
     func sourceSettingsPages() async -> [Setting] {
         guard let sources = try? await getServerSources() else { return [] }
         var pages: [(Int, Setting)?] = Array(repeating: nil, count: sources.count)
-        await withTaskGroup(of: (Int, (Int, Setting)?).self) { [helper] taskGroup in
+        await withTaskGroup(of: (Int, (Int, SumidokuSourceSettingsDoc)?).self) { [helper] taskGroup in
             for (index, source) in sources.enumerated() {
                 taskGroup.addTask {
                     let doc: SumidokuSourceSettingsDoc? = try? await helper.request(
