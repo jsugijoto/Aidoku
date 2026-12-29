@@ -1,0 +1,41 @@
+{
+  "apps": [
+    {
+      "appPermissions": {
+        "entitlements": [
+          "aps-environment",
+          "com.apple.developer.icloud-container-identifiers",
+          "com.apple.developer.icloud-services",
+          "com.apple.developer.ubiquity-container-identifiers",
+          "com.apple.developer.ubiquity-kvstore-identifier",
+          "com.apple.developer.user-fonts"
+        ],
+        "privacy": {
+          "NSFaceIDUsageDescription": "Aidoku needs FaceID permissions for user-defined settings",
+          "NSLocalNetworkUsageDescription": "Aidoku needs permission to connect to local Komga and Kavita servers",
+          "NSPhotoLibraryUsageDescription": "Aidoku needs permission to save pages in your photo library"
+        }
+      },
+      "bundleIdentifier": "com.jsugijoto.aidoku",
+      "category": "entertainment",
+      "developerName": "jsugijoto",
+      "iconURL": "https://raw.githubusercontent.com/jsugijoto/Aidoku/main/Aidoku/App/Resources/Assets.xcassets/AppIcon.appiconset/180.png",
+      "localizedDescription": "Aidoku with a built-in Sumidoku source.",
+      "name": "Aidoku+",
+      "screenshots": [],
+      "subtitle": "Aidoku with a built-in Sumidoku source",
+      "tintColor": "ff375f",
+      "versions": []
+    }
+  ],
+  "description": "Personal Aidoku fork with native Sumidoku support: one listing tab per server source, source-picker search, tap-to-add to your Sumidoku library, and progress sync.",
+  "featuredApps": [
+    "com.jsugijoto.aidoku"
+  ],
+  "identifier": "com.jsugijoto.aidoku.source",
+  "name": "Aidoku+",
+  "news": [],
+  "sourceURL": "https://raw.githubusercontent.com/jsugijoto/Aidoku/main/apps.json",
+  "subtitle": "Aidoku with a built-in Sumidoku source",
+  "website": "https://github.com/jsugijoto/Aidoku"
+}

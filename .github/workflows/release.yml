@@ -1,0 +1,73 @@
+name: Build and release ipa
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Work out version
+        id: version
+        run: |
+          version=$(grep -m1 'MARKETING_VERSION' Aidoku.xcodeproj/project.pbxproj | sed 's/.*= //;s/;//')
+          build=$((1000 + GITHUB_RUN_NUMBER))
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version-sumidoku.$build" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: |
+          xcodebuild -scheme "Aidoku" -configuration Release archive \
+            -archivePath build/Aidoku.xcarchive \
+            -skipPackagePluginValidation \
+            CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            PRODUCT_BUNDLE_IDENTIFIER=com.jsugijoto.aidoku \
+            INFOPLIST_KEY_CFBundleDisplayName="Aidoku+" \
+            MARKETING_VERSION=${{ steps.version.outputs.version }} \
+            CURRENT_PROJECT_VERSION=${{ steps.version.outputs.build }}
+
+      - name: Package ipa
+        run: |
+          mkdir Payload
+          cp -r build/Aidoku.xcarchive/Products/Applications/Aidoku.app Payload
+          zip -r "AidokuPlus-${{ steps.version.outputs.tag }}.ipa" Payload
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" \
+            "AidokuPlus-${{ steps.version.outputs.tag }}.ipa" \
+            --title "Aidoku+ ${{ steps.version.outputs.version }} (${{ steps.version.outputs.build }})" \
+            --notes "Aidoku with a built-in Sumidoku source. Sideload the ipa or add this repo's apps.json as a source in BariStore/AltStore."
+
+      - name: Update apps.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh release view "${{ steps.version.outputs.tag }}" --json assets --jq '.assets[0].url')
+          size=$(stat -f%z "AidokuPlus-${{ steps.version.outputs.tag }}.ipa")
+          python3 .github/scripts/update_apps_json.py \
+            --version "${{ steps.version.outputs.version }}" \
+            --build "${{ steps.version.outputs.build }}" \
+            --url "$url" \
+            --size "$size"
+          if ! git diff --quiet apps.json; then
+            git config user.name "jsugijoto"
+            git config user.email "33611048+jsugijoto@users.noreply.github.com"
+            git add apps.json
+            git commit -m "update apps.json"
+            git push
+          fi
