@@ -27,6 +27,15 @@
       "tintColor": "ff375f",
       "versions": [
         {
+          "version": "0.9.1036",
+          "buildVersion": "1036",
+          "date": "2026-12-29",
+          "localizedDescription": "Aidoku with a built-in Sumidoku source.",
+          "downloadURL": "https://github.com/jsugijoto/Aidoku/releases/download/v0.9.1036/AidokuPlus-v0.9.1036.ipa",
+          "size": 15014313,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.9.1035",
           "buildVersion": "1035",
           "date": "2026-12-29",
