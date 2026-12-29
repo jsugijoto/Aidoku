@@ -67,24 +67,111 @@ actor SumidokuSourceRunner: Runner {
         return sources.filter { $0.enabled ?? true }
     }
 
-    // one tab per server source, using its first listing. sources without
-    // listings are search-only, which keeps the tab bar short
+
+    // a browse option for a server source: either a real listing, or
+    // a sort order served through search (for sources with one or no
+    // listings, like asura, weeb central and toonily)
+    struct ListingOption: Sendable {
+        let id: String // listing id, or "sort:<filterId>:<index>"
+        let name: String
+        let kind: AidokuRunner.Listing.Kind
+    }
+
+    static func listingOptions(helper: SumidokuHelper, sourceId: Int) async -> [ListingOption] {
+        var options: [ListingOption] = []
+        let listings: [SumidokuListing]? = try? await helper.request(
+            path: "api/v1/sources/\(sourceId)/listings"
+        )
+        for listing in listings ?? [] {
+            options.append(.init(
+                id: listing.id,
+                name: listing.name ?? listing.id,
+                kind: listing.kind == "list" ? .list : .default
+            ))
+        }
+        let filters: [SumidokuFilter]? = try? await helper.request(
+            path: "api/v1/sources/\(sourceId)/filters"
+        )
+        for filter in filters ?? [] where filter.type == "sort" {
+            for (index, name) in (filter.options ?? []).enumerated() {
+                // relevance sorts are meaningless without a query, and
+                // skip names a real listing already covers
+                if ["best match", "relevence", "relevance"].contains(name.lowercased()) {
+                    continue
+                }
+                if options.contains(where: { $0.name.lowercased() == name.lowercased() }) {
+                    continue
+                }
+                options.append(.init(
+                    id: "sort:\(filter.id):\(index)",
+                    name: name,
+                    kind: .default
+                ))
+            }
+        }
+        return options
+    }
+
+    static func fetchOptionPage(
+        helper: SumidokuHelper,
+        sourceId: String,
+        optionId: String,
+        page: Int
+    ) async throws -> SumidokuMangaPage {
+        if optionId.hasPrefix("sort:") {
+            let parts = optionId.split(separator: ":")
+            guard parts.count == 3, let index = Int(parts[2]) else {
+                throw SourceError.message("INVALID_LISTING")
+            }
+            struct SortValue: Encodable, Sendable {
+                let id: String
+                let index: Int
+                let ascending: Bool
+            }
+            struct SortFilter: Encodable, Sendable {
+                let sort: SortValue
+                enum CodingKeys: String, CodingKey {
+                    case sort = "Sort"
+                }
+            }
+            struct SearchBody: Encodable, Sendable {
+                let query: String?
+                let page: Int
+                let filters: [SortFilter]
+            }
+            return try await helper.request(
+                path: "api/v1/sources/\(sourceId)/search",
+                method: "POST",
+                body: SearchBody(
+                    query: nil,
+                    page: page,
+                    filters: [.init(sort: .init(id: String(parts[1]), index: index, ascending: false))]
+                )
+            )
+        }
+        let listingId = optionId
+            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? optionId
+        return try await helper.request(
+            path: "api/v1/sources/\(sourceId)/listings/\(listingId)?page=\(page)"
+        )
+    }
+
+    // one tab per server source. sources without listings get a tab
+    // backed by their first sort order instead of being search-only
     func getListings() async throws -> [AidokuRunner.Listing] {
         let sources = try await getServerSources()
         var listings: [(Int, AidokuRunner.Listing)?] = Array(repeating: nil, count: sources.count)
         await withTaskGroup(of: (Int, (Int, AidokuRunner.Listing)?).self) { [helper] taskGroup in
             for (index, source) in sources.enumerated() {
                 taskGroup.addTask {
-                    let sourceListings: [SumidokuListing]? = try? await helper.request(
-                        path: "api/v1/sources/\(source.id)/listings"
-                    )
-                    guard let listing = sourceListings?.first else {
+                    let options = await Self.listingOptions(helper: helper, sourceId: source.id)
+                    guard let first = options.first else {
                         return (index, nil)
                     }
-                    return (index, (sourceListings?.count ?? 1, .init(
-                        id: "\(source.id)|\(listing.id)",
+                    return (index, (options.count, .init(
+                        id: "\(source.id)|\(first.id)",
                         name: source.displayName,
-                        kind: listing.kind == "list" ? .list : .default
+                        kind: first.kind
                     )))
                 }
             }
@@ -92,8 +179,8 @@ actor SumidokuSourceRunner: Runner {
                 listings[index] = listing
             }
         }
-        // multi-listing sources first, so the listing filters are
-        // what you see when the source opens instead of a plain grid
+        // sources with the most browse options first, so the listing
+        // filters are what you see when the source opens
         return listings.compactMap { $0 }
             .sorted { $0.0 > $1.0 }
             .map { $0.1 }
@@ -102,11 +189,12 @@ actor SumidokuSourceRunner: Runner {
     func getMangaList(listing: AidokuRunner.Listing, page: Int) async throws -> AidokuRunner.MangaPageResult {
         let parts = listing.id.split(separator: "|", maxSplits: 1)
         guard parts.count == 2 else { throw SourceError.message("INVALID_LISTING") }
-        let listingId = String(parts[1])
-            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String(parts[1])
         let baseUrl = try helper.getConfiguredServer()
-        let result: SumidokuMangaPage = try await helper.request(
-            path: "api/v1/sources/\(parts[0])/listings/\(listingId)?page=\(page)"
+        let result = try await Self.fetchOptionPage(
+            helper: helper,
+            sourceId: String(parts[0]),
+            optionId: String(parts[1]),
+            page: page
         )
         return .init(
             entries: result.entries.map { $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl) },
@@ -128,41 +216,38 @@ actor SumidokuSourceRunner: Runner {
         await withTaskGroup(of: (Int, [HomeComponent]?).self) { [helper, sourceKey] taskGroup in
             for (index, source) in sources.enumerated() {
                 taskGroup.addTask {
-                    let sourceListings: [SumidokuListing]? = try? await helper.request(
-                        path: "api/v1/sources/\(source.id)/listings"
-                    )
-                    guard let sourceListings, sourceListings.count > 1,
-                          let first = sourceListings.first
-                    else {
+                    let options = await Self.listingOptions(helper: helper, sourceId: source.id)
+                    guard options.count > 1, let first = options.first else {
                         return (index, nil)
                     }
                     var components: [HomeComponent] = [
                         .init(
                             title: source.displayName,
-                            value: .filters(sourceListings.map { sourceListing in
+                            value: .filters(options.map { option in
                                 .init(
-                                    title: sourceListing.name ?? sourceListing.id,
-                                    values: [.select(id: "listing", value: "\(source.id)|\(sourceListing.id)")]
+                                    title: option.name,
+                                    values: [.select(id: "listing", value: "\(source.id)|\(option.id)")]
                                 )
                             })
                         )
                     ]
-                    let listingId = first.id
-                        .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? first.id
-                    let result: SumidokuMangaPage? = try? await helper.request(
-                        path: "api/v1/sources/\(source.id)/listings/\(listingId)?page=1"
+                    let result: SumidokuMangaPage? = try? await Self.fetchOptionPage(
+                        helper: helper,
+                        sourceId: String(source.id),
+                        optionId: first.id,
+                        page: 1
                     )
                     if let result, !result.entries.isEmpty {
                         components.append(.init(
-                            title: first.name ?? first.id,
+                            title: first.name,
                             value: .scroller(
                                 entries: result.entries.map {
                                     $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl).intoLink()
                                 },
                                 listing: .init(
                                     id: "\(source.id)|\(first.id)",
-                                    name: first.name ?? first.id,
-                                    kind: first.kind == "list" ? .list : .default
+                                    name: first.name,
+                                    kind: first.kind
                                 )
                             )
                         ))
@@ -181,25 +266,25 @@ actor SumidokuSourceRunner: Runner {
         let parts = listing.id.split(separator: "|", maxSplits: 1)
         guard parts.count == 2 else { return nil }
         let sourceId = String(parts[0])
-        let sourceListings: [SumidokuListing] = try await helper.request(
-            path: "api/v1/sources/\(sourceId)/listings"
-        )
-        guard sourceListings.count > 1 else { return nil }
+        guard let sourceIdInt = Int(sourceId) else { return nil }
+        let options = await Self.listingOptions(helper: helper, sourceId: sourceIdInt)
+        guard options.count > 1 else { return nil }
 
         let baseUrl = try helper.getConfiguredServer()
-        var sections: [HomeComponent?] = Array(repeating: nil, count: sourceListings.count)
+        var sections: [HomeComponent?] = Array(repeating: nil, count: options.count)
         await withTaskGroup(of: (Int, HomeComponent?).self) { [helper, sourceKey] taskGroup in
-            for (index, sourceListing) in sourceListings.enumerated() {
+            for (index, option) in options.enumerated() {
                 taskGroup.addTask {
-                    let listingId = sourceListing.id
-                        .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceListing.id
-                    let result: SumidokuMangaPage? = try? await helper.request(
-                        path: "api/v1/sources/\(sourceId)/listings/\(listingId)?page=1"
+                    let result: SumidokuMangaPage? = try? await Self.fetchOptionPage(
+                        helper: helper,
+                        sourceId: sourceId,
+                        optionId: option.id,
+                        page: 1
                     )
                     guard let result, !result.entries.isEmpty else {
                         return (index, nil)
                     }
-                    let name = sourceListing.name ?? sourceListing.id
+                    let name = option.name
                     return (index, .init(
                         title: name,
                         value: .scroller(
@@ -207,9 +292,9 @@ actor SumidokuSourceRunner: Runner {
                                 $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl).intoLink()
                             },
                             listing: .init(
-                                id: "\(sourceId)|\(sourceListing.id)",
+                                id: "\(sourceId)|\(option.id)",
                                 name: name,
-                                kind: sourceListing.kind == "list" ? .list : .default
+                                kind: option.kind
                             )
                         )
                     ))
@@ -222,10 +307,10 @@ actor SumidokuSourceRunner: Runner {
 
         let filters = HomeComponent(
             title: nil,
-            value: .filters(sourceListings.map { sourceListing in
+            value: .filters(options.map { option in
                 .init(
-                    title: sourceListing.name ?? sourceListing.id,
-                    values: [.select(id: "listing", value: "\(sourceId)|\(sourceListing.id)")]
+                    title: option.name,
+                    values: [.select(id: "listing", value: "\(sourceId)|\(option.id)")]
                 )
             })
         )

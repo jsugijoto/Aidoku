@@ -27,6 +27,12 @@ struct SumidokuListing: Decodable, Sendable {
     let kind: String?
 }
 
+struct SumidokuFilter: Decodable, Sendable {
+    let id: String
+    let type: String
+    let options: [String]?
+}
+
 struct SumidokuMangaPage: Decodable, Sendable {
     let entries: [SumidokuManga]
     let hasNextPage: Bool?
