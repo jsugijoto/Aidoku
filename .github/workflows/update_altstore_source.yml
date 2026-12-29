@@ -1,9 +1,6 @@
 name: Update AltStore Source
 
-on:
-  release:
-    types: [published]
-  workflow_dispatch:  # Allow manual trigger
+on: [workflow_dispatch]
 
 jobs:
   update-source:
