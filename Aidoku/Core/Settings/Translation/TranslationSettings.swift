@@ -10,6 +10,7 @@ struct TranslationSettings: Sendable {
         [
             enable,
             autoTranslate,
+            autoTranslateChapter,
             provider,
             googleAPIKey,
             deeplAPIKey,
@@ -22,6 +23,7 @@ struct TranslationSettings: Sendable {
 
     let enable = SettingsKey<Bool>("Translation.enable", default: false)
     let autoTranslate = SettingsKey<Bool>("Translation.autoTranslate", default: false)
+    let autoTranslateChapter = SettingsKey<Bool>("Translation.autoTranslateChapter", default: false)
     // "google" or "deepl"
     let provider = SettingsKey<String>("Translation.provider", default: "google")
     let googleAPIKey = SettingsKey<String>("Translation.googleAPIKey", default: "")

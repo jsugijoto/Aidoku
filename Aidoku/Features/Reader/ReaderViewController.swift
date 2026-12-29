@@ -50,6 +50,9 @@ class ReaderViewController: BaseObservingViewController {
 
     weak var reader: ReaderReaderDelegate?
 
+    private let chapterTranslator = ChapterTranslationController()
+    private var lastAutoTranslatedChapter: String?
+
     // Dictionary popup state
     private lazy var dictionaryCoordinator = ReaderDictionaryCoordinator(owner: self)
     private var _dictionaryLongPressSelection: Any?
@@ -214,6 +217,7 @@ class ReaderViewController: BaseObservingViewController {
                 action: #selector(openReaderSettings)
             )
         ]
+        updateTranslateChapterButton()
 
         // fix navbar being clear
         let navigationBarAppearance = UINavigationBarAppearance()
@@ -408,6 +412,13 @@ class ReaderViewController: BaseObservingViewController {
             guard let self else { return }
             let visible = self.reader is ReaderWebtoonViewController && UserDefaults.standard.bool(forKey: "Reader.autoScroll")
             self.updateAutoScrollButtonPosition(visible: visible, animated: true)
+        }
+        // long-press on a page translate button
+        addObserver(forName: .translateChapterRequested) { [weak self] _ in
+            self?.translateChapter()
+        }
+        addObserver(forName: AppSettings.translation.enable.key) { [weak self] _ in
+            self?.updateTranslateChapterButton()
         }
     }
 
@@ -644,6 +655,57 @@ extension ReaderViewController {
         present(vc, animated: true)
     }
 
+    /// Navbar translate button with Translate Chapter menu, shown when
+    /// page translation is enabled in settings.
+    func updateTranslateChapterButton() {
+        var items = (navigationItem.rightBarButtonItems ?? []).filter {
+            $0.accessibilityLabel != "Translate chapter"
+        }
+        if AppSettings.translation.enable.get() {
+            // deferred so Cancel enables/disables with the running state
+            let menu = UIMenu(children: [
+                UIDeferredMenuElement.uncached { [weak self] completion in
+                    guard let self else {
+                        completion([])
+                        return
+                    }
+                    completion([
+                        UIAction(
+                            title: "Translate Chapter",
+                            image: UIImage(systemName: "character.bubble")
+                        ) { [weak self] _ in
+                            self?.translateChapter()
+                        },
+                        UIAction(
+                            title: "Cancel Chapter Translation",
+                            image: UIImage(systemName: "xmark.circle"),
+                            attributes: self.chapterTranslator.isRunning ? [] : [.disabled]
+                        ) { [weak self] _ in
+                            self?.chapterTranslator.cancel()
+                        }
+                    ])
+                }
+            ])
+            let button = UIBarButtonItem(
+                image: UIImage(systemName: "character.bubble"),
+                menu: menu
+            )
+            button.accessibilityLabel = "Translate chapter"
+            items.append(button)
+        }
+        navigationItem.rightBarButtonItems = items
+    }
+
+    func translateChapter(confirmLarge: Bool = true) {
+        chapterTranslator.start(
+            pages: pages,
+            sourceKey: manga.sourceKey,
+            presenter: self,
+            confirmLarge: confirmLarge
+        )
+        updateTranslateChapterButton()
+    }
+
     @objc func openWebView() {
         guard let url = chapter.url, url.scheme == "http" || url.scheme == "https" else { return }
         (reader as? ReaderWebtoonViewController)?.stopAutoScroll()
@@ -668,6 +730,7 @@ extension ReaderViewController {
     }
 
     @objc func close() {
+        chapterTranslator.cancel()
         Task {
             await temporaryPageStore.removeAll()
         }
@@ -1166,6 +1229,17 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
                 loadCurrentChapter()
             }
         }
+        maybeAutoTranslateChapter()
+    }
+
+    private func maybeAutoTranslateChapter() {
+        let settings = AppSettings.translation
+        guard settings.enable.get(), settings.autoTranslateChapter.get(), settings.hasAPIKey else { return }
+        let key = "\(manga.sourceKey)|\(manga.key)|\(chapter.key)"
+        guard lastAutoTranslatedChapter != key else { return }
+        guard ChapterTranslationController.uncachedCount(pages) > 0 else { return }
+        lastAutoTranslatedChapter = key
+        translateChapter(confirmLarge: false)
     }
 
     func displayPage(_ page: Int) {

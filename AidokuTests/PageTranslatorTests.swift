@@ -59,6 +59,17 @@ import Testing
         #expect(PageTranslator.recognitionLanguages(for: "auto").contains("ko-KR"))
     }
 
+    @Test @MainActor func chapterPagesFilter() {
+        let pages = [
+            Page(type: .imagePage, sourceId: "s", chapterId: "c", index: 0, imageURL: "https://x/1.jpg"),
+            Page(type: .imagePage, sourceId: "s", chapterId: "c", index: 1, text: "novel"),
+            Page(type: .nextInfoPage, sourceId: "s", chapterId: "c", index: 2, imageURL: "https://x/2.jpg")
+        ]
+        let targets = ChapterTranslationController.translatablePages(pages)
+        #expect(targets.count == 1)
+        #expect(ChapterTranslationController.pageIdentity(for: targets[0]) == "https://x/1.jpg")
+    }
+
     @Test func decodesEntities() {
         #expect(PageTranslator.decodeHTMLEntities("it&#39;s &quot;fine&quot; &amp; ok") == "it's \"fine\" & ok")
     }

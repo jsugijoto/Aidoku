@@ -56,6 +56,16 @@ final class TranslationOverlayController: NSObject {
         button.isUserInteractionEnabled = true
         button.addTarget(self, action: #selector(buttonTapped), for: .touchUpInside)
         button.accessibilityLabel = "Translate page"
+        // long-press translates the whole chapter
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(buttonLongPressed(_:)))
+        button.addGestureRecognizer(longPress)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(chapterPageFinished(_:)),
+            name: .chapterTranslationPageFinished,
+            object: nil
+        )
 
         spinner.color = .white
         spinner.hidesWhenStopped = true
@@ -157,6 +167,25 @@ final class TranslationOverlayController: NSObject {
         } else {
             translate()
         }
+    }
+
+    @objc private func buttonLongPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        NotificationCenter.default.post(name: .translateChapterRequested, object: nil)
+    }
+
+    @objc private func chapterPageFinished(_ notification: Notification) {
+        // chapter translation just cached this page; show its pills
+        guard
+            blocks.isEmpty,
+            let identity = notification.userInfo?["pageIdentity"] as? String,
+            identity == pageIdentity,
+            let cached = PageTranslationCache.get(pageIdentity: identity)
+        else { return }
+        blocks = cached
+        showingTranslation = true
+        render()
+        updateVisibility()
     }
 
     @objc private func containerTapped() {

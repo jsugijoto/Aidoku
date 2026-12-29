@@ -723,6 +723,12 @@ extension Settings {
                         title: "Auto-Translate Pages",
                         requires: AppSettings.translation.enable.key,
                         value: .toggle(.init(subtitle: "Translate every page as it loads. Uses more quota."))
+                    ),
+                    .init(
+                        key: AppSettings.translation.autoTranslateChapter.key,
+                        title: "Auto-Translate Whole Chapter",
+                        requires: AppSettings.translation.enable.key,
+                        value: .toggle(.init(subtitle: "Translate all pages when a chapter opens. Cached pages are free. Or long-press the translate button in the reader."))
                     )
                 ]
             ))),
