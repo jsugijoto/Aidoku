@@ -36,6 +36,7 @@ struct MangaView: View {
     @State private var loadingAlert: UIAlertController?
 
     @State private var openChapter: AidokuRunner.Chapter?
+    @State private var lockedChapter: AidokuRunner.Chapter?
 
     @StateObject private var refreshController = RefreshController()
 
@@ -189,6 +190,29 @@ struct MangaView: View {
                 },
                 message: {
                     Text(serverDownloadMessage ?? "")
+                }
+            )
+            .alert(
+                "Chapter Unavailable",
+                isPresented: Binding(
+                    get: { lockedChapter != nil },
+                    set: { if !$0 { lockedChapter = nil } }
+                ),
+                actions: {
+                    if let url = lockedChapter?.url {
+                        Button("Open Chapter Page") {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                    Button(NSLocalizedString("OK"), role: .cancel) {}
+                },
+                message: {
+                    Text(
+                        "This chapter was removed from the source (on MangaDex, usually a DMCA takedown), "
+                        + "so its pages are no longer hosted there and it can't be unlocked. "
+                        + "If another source has this chapter, the merged list uses that copy automatically. "
+                        + "To hide these, turn off Show Unavailable Chapters in the MangaDex source settings."
+                    )
                 }
             )
             .alert("Download Range to Server", isPresented: $showServerRangePrompt) {
@@ -430,7 +454,25 @@ extension MangaView {
             isEditing: editMode == .active
         ) {
             if editMode == .inactive {
-                openChapter = chapter
+                if locked {
+                    // removed from the source; jump to an unlocked
+                    // copy of the same chapter if the merged list
+                    // has one, otherwise explain
+                    let copy = (viewModel.chapters + viewModel.otherDownloadedChapters).first {
+                        !$0.locked
+                            && $0.key != chapter.key
+                            && $0.chapterNumber != nil
+                            && $0.chapterNumber == chapter.chapterNumber
+                            && ($0.language == nil || chapter.language == nil || $0.language == chapter.language)
+                    }
+                    if let copy {
+                        openChapter = copy
+                    } else {
+                        lockedChapter = chapter
+                    }
+                } else {
+                    openChapter = chapter
+                }
             } else {
                 if selectedChapters.contains(chapter.key) {
                     selectedChapters.remove(chapter.key)
@@ -478,7 +520,6 @@ extension MangaView {
             }
         }
         .listRowInsets(.zero)
-        .disabled(locked)
         .opacity(opacity)
         .id(chapter.key)
         .tag(chapter.key, selectable: !locked)

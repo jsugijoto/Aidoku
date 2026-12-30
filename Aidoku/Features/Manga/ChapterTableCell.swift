@@ -52,8 +52,9 @@ struct ChapterTableCell: View {
                     .foregroundStyle(locked || read ? .secondary : .primary)
                     .font(.system(size: 16))
                     .lineLimit(1)
-                if let subtitle = chapter.formattedSubtitle(page: page, sourceKey: sourceKey) {
-                    Text(subtitle)
+                if locked || chapter.formattedSubtitle(page: page, sourceKey: sourceKey) != nil {
+                    let subtitle = chapter.formattedSubtitle(page: page, sourceKey: sourceKey)
+                    Text(locked ? ["Unavailable", subtitle].compactMap { $0 }.joined(separator: " • ") : (subtitle ?? ""))
                         .foregroundStyle(.secondary)
                         .font(.system(size: 14))
                         .lineLimit(1)
