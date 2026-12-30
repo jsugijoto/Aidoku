@@ -178,11 +178,16 @@ enum SumidokuMerged {
     }
 
     static func allLinks(sourceKey: String) -> [(mangaId: Int, links: [Link])] {
+        // decode from the one dictionary read; calling links() per
+        // key re-read the whole defaults dict every time
         let stored = UserDefaults.standard.dictionary(forKey: linksKey(sourceKey: sourceKey)) ?? [:]
-        return stored.keys.compactMap { key in
-            guard let mangaId = Int(key) else { return nil }
-            let found = links(sourceKey: sourceKey, mangaId: mangaId)
-            return found.isEmpty ? nil : (mangaId, found)
+        let decoder = JSONDecoder()
+        return stored.compactMap { key, value in
+            guard let mangaId = Int(key), let data = value as? Data,
+                  let found = try? decoder.decode([Link].self, from: data),
+                  !found.isEmpty
+            else { return nil }
+            return (mangaId, found)
         }.sorted { $0.mangaId < $1.mangaId }
     }
 

@@ -347,6 +347,23 @@ enum PageTranslator {
 enum PageTranslationCache {
     private static let defaultsKey = "Translation.pageCache"
     private static let maxEntries = 300
+    // decoded once and kept in memory: get() runs on every page
+    // display, and re-decoding up to 300 entries each time showed
+    // up as scroll hitches in webtoon mode
+    private static var memory: [String: [TranslatedTextBlock]]?
+    private static let lock = NSLock()
+
+    private static func load() -> [String: [TranslatedTextBlock]] {
+        lock.lock()
+        defer { lock.unlock() }
+        if let memory { return memory }
+        let decoded: [String: [TranslatedTextBlock]] =
+            UserDefaults.standard.data(forKey: defaultsKey)
+                .flatMap { try? JSONDecoder().decode([String: [TranslatedTextBlock]].self, from: $0) }
+            ?? [:]
+        memory = decoded
+        return decoded
+    }
 
     static func key(pageIdentity: String) -> String {
         let settings = AppSettings.translation
@@ -359,23 +376,11 @@ enum PageTranslationCache {
     }
 
     static func get(pageIdentity: String) -> [TranslatedTextBlock]? {
-        guard
-            let data = UserDefaults.standard.data(forKey: defaultsKey),
-            let cache = try? JSONDecoder().decode([String: [TranslatedTextBlock]].self, from: data)
-        else {
-            return nil
-        }
-        return cache[key(pageIdentity: pageIdentity)]
+        load()[key(pageIdentity: pageIdentity)]
     }
 
     static func set(_ blocks: [TranslatedTextBlock], pageIdentity: String) {
-        var cache: [String: [TranslatedTextBlock]] = [:]
-        if
-            let data = UserDefaults.standard.data(forKey: defaultsKey),
-            let existing = try? JSONDecoder().decode([String: [TranslatedTextBlock]].self, from: data)
-        {
-            cache = existing
-        }
+        var cache = load()
         cache[key(pageIdentity: pageIdentity)] = blocks
         if cache.count > maxEntries {
             // drop arbitrary oldest-ish entries; exact order doesn't matter much
@@ -383,6 +388,9 @@ enum PageTranslationCache {
                 cache.removeValue(forKey: key)
             }
         }
+        lock.lock()
+        memory = cache
+        lock.unlock()
         if let data = try? JSONEncoder().encode(cache) {
             UserDefaults.standard.set(data, forKey: defaultsKey)
         }

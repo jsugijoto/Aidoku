@@ -162,6 +162,10 @@ enum SumidokuDuplicates {
 
     // MARK: Title matching
 
+    private static let formatWords: Set<String> = [
+        "manga", "manhwa", "manhua", "webtoon", "comic", "comics"
+    ]
+
     // fold case/diacritics/punctuation, drop bracketed suffixes and
     // format words so "The Eminence in Shadow (Manga)" matches
     // "Eminence in Shadow"
@@ -181,8 +185,7 @@ enum SumidokuDuplicates {
             CharacterSet.alphanumerics.contains(scalar) ? Character(scalar) : " "
         }
         var words = String(scalars).split(separator: " ").map(String.init)
-        let formatWords: Set<String> = ["manga", "manhwa", "manhua", "webtoon", "comic", "comics"]
-        while let last = words.last, formatWords.contains(last) {
+        while let last = words.last, Self.formatWords.contains(last) {
             words.removeLast()
         }
         if let first = words.first, ["the", "a", "an"].contains(first) {

@@ -7,6 +7,11 @@ import AidokuRunner
 import Foundation
 
 struct SumidokuHelper: Sendable {
+    // shared coders: allocating one per request adds up across
+    // the dozens of calls a home/search load makes
+    static let decoder = JSONDecoder()
+    static let encoder = JSONEncoder()
+
     let sourceKey: String
 
     func authorize(request: inout URLRequest) {
@@ -33,7 +38,7 @@ struct SumidokuHelper: Sendable {
             path: path, method: "GET", body: Optional<EmptyBody>.none, timeout: timeout
         )
         do {
-            return try JSONDecoder().decode(T.self, from: data)
+            return try Self.decoder.decode(T.self, from: data)
         } catch {
             throw SourceError.message("INVALID_RESPONSE")
         }
@@ -46,7 +51,7 @@ struct SumidokuHelper: Sendable {
     ) async throws -> T {
         let data = try await requestData(path: path, method: method, body: body)
         do {
-            return try JSONDecoder().decode(T.self, from: data)
+            return try Self.decoder.decode(T.self, from: data)
         } catch {
             throw SourceError.message("INVALID_RESPONSE")
         }
@@ -69,7 +74,7 @@ struct SumidokuHelper: Sendable {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
-            request.httpBody = try JSONEncoder().encode(body)
+            request.httpBody = try Self.encoder.encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         authorize(request: &request)
@@ -106,7 +111,7 @@ extension SumidokuHelper {
             let (data, response) = try? await URLSession.shared.data(for: request),
             let httpResponse = response as? HTTPURLResponse,
             (200..<300).contains(httpResponse.statusCode),
-            let status = try? JSONDecoder().decode(SumidokuAuthStatus.self, from: data)
+            let status = try? Self.decoder.decode(SumidokuAuthStatus.self, from: data)
         else {
             return nil
         }
@@ -139,14 +144,14 @@ extension SumidokuHelper {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.httpBody = try? JSONEncoder().encode(Payload(username: username, password: password))
+        request.httpBody = try? Self.encoder.encode(Payload(username: username, password: password))
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         guard
             let (data, response) = try? await URLSession.shared.data(for: request),
             let httpResponse = response as? HTTPURLResponse,
             (200..<300).contains(httpResponse.statusCode),
-            let login = try? JSONDecoder().decode(SumidokuLoginResponse.self, from: data)
+            let login = try? Self.decoder.decode(SumidokuLoginResponse.self, from: data)
         else {
             return nil
         }

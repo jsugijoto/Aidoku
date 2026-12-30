@@ -190,6 +190,10 @@ struct SumidokuLoginResponse: Decodable, Sendable {
 }
 
 struct SumidokuManga: Codable, Sendable {
+    static let adultTags: Set<String> = [
+        "adult", "hentai", "pornographic", "erotica", "smut", "mature", "18+", "r18"
+    ]
+
     let id: Int?
     let sourceId: Int?
     let inLibrary: Bool?
@@ -242,17 +246,18 @@ struct SumidokuManga: Codable, Sendable {
         if contentRating?.lowercased() == "nsfw" {
             return true
         }
-        let adultTags: Set<String> = [
-            "adult", "hentai", "pornographic", "erotica", "smut", "mature", "18+", "r18"
-        ]
         if (tags ?? []).contains(where: {
-            adultTags.contains($0.trimmingCharacters(in: .whitespaces).lowercased())
+            Self.adultTags.contains($0.trimmingCharacters(in: .whitespaces).lowercased())
         }) {
             return true
         }
-        let titleWords = title.lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-        return titleWords.contains("hentai") || title.contains("18+")
+        if title.contains("18+") { return true }
+        // cheap substring gate before splitting the title into words;
+        // runs on every listing entry
+        let lowered = title.lowercased()
+        guard lowered.contains("hentai") else { return false }
+        return lowered.components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .contains("hentai")
     }
 
     func intoManga(sourceKey: String, baseUrl: URL, keyOverride: String? = nil) -> AidokuRunner.Manga {
