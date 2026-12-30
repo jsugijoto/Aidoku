@@ -352,13 +352,19 @@ extension SumidokuSourceRunner {
                 // seed the logged-in marker from the cookies stored
                 // on the server, but only while one is still fresh,
                 // so an expired captcha or login shows the button
-                // again instead of a stale logged-in state
+                // again instead of a stale logged-in state. account
+                // logins also need the wordpress_sec cookie stored:
+                // without it admin-ajax delivery stays anonymous,
+                // so a login captured before that was forwarded
+                // shows the button again for a one-tap re-login
                 let cookieKeys = values["\(item.key).keys"]?.strings ?? []
                 let cookieValues = values["\(item.key).values"]?.strings ?? []
                 let fresh = zip(cookieKeys, cookieValues).contains { name, value in
                     SumidokuSourceRunner.webLoginCookieFresh(name: name, value: value)
+                        && (item.key != "login" || name.hasPrefix("wordpress_sec_"))
                 }
-                if fresh || (values[item.key]?.string == "logged_in" && cookieValues.isEmpty) {
+                if fresh || (item.key != "login"
+                    && values[item.key]?.string == "logged_in" && cookieValues.isEmpty) {
                     UserDefaults.standard.set("logged_in", forKey: "\(sourceKey).\(key)")
                 } else {
                     UserDefaults.standard.removeObject(forKey: "\(sourceKey).\(key)")

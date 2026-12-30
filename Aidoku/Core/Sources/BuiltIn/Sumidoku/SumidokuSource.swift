@@ -1478,15 +1478,22 @@ actor SumidokuSourceRunner: Runner {
         var forward = cookies
         if serverKey == "login" {
             // account logins (e.g. reaper novels): cookie changes
-            // fire for every cookie the page sets, only forward a
-            // fresh wordpress session cookie so junk updates can't
-            // clobber a good login stored on the server. the source
-            // then validates it live before we close the webview
+            // fire for every cookie the page sets, only forward
+            // fresh wordpress session cookies so junk updates can't
+            // clobber a good login stored on the server. wordpress
+            // sets two: logged_in for the front end and sec for
+            // /wp-admin, and admin-ajax chapter delivery only
+            // authenticates the sec one, so wait until it shows up
+            // before forwarding. the source then validates the
+            // session live before we close the webview
             forward = cookies.filter {
-                $0.key.hasPrefix("wordpress_logged_in_")
+                ($0.key.hasPrefix("wordpress_logged_in_")
+                    || $0.key.hasPrefix("wordpress_sec_"))
                     && Self.webLoginCookieFresh(name: $0.key, value: $0.value)
             }
-            guard !forward.isEmpty else { return false }
+            guard forward.keys.contains(where: { $0.hasPrefix("wordpress_sec_") }) else {
+                return false
+            }
         }
         if serverKey == "verify" {
             // cookie changes fire for every cookie the page sets;
@@ -1542,7 +1549,7 @@ actor SumidokuSourceRunner: Runner {
             }
             return Date().timeIntervalSince1970 - timestamp < 30 * 60
         }
-        if name.hasPrefix("wordpress_logged_in_") {
+        if name.hasPrefix("wordpress_logged_in_") || name.hasPrefix("wordpress_sec_") {
             let decoded = value
                 .replacingOccurrences(of: "%7C", with: "|")
                 .replacingOccurrences(of: "%7c", with: "|")
