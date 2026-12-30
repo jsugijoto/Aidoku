@@ -1,107 +1,98 @@
 # Aidoku+
 
-my fork of [Aidoku](https://github.com/Aidoku/Aidoku). i wanted one app where
-my own server does the downloading and archiving, and the app just reads.
-stock aidoku couldn't do that with sumidoku, so this happened.
+A personal fork of [Aidoku](https://github.com/Aidoku/Aidoku) with a native
+[Sumidoku](https://github.com/Sumidoku/Sumidoku) source and page translation.
+The goal is one app for reading, with a self-hosted server handling source
+browsing, downloads, and archiving.
 
-it installs as a separate app (`com.jsugijoto.aidoku`, shows up as Aidoku+)
-so it can sit next to stock aidoku without touching its library.
+Aidoku+ installs as a separate app (`com.jsugijoto.aidoku`) and can coexist
+with the upstream app without sharing library data.
 
-## what's different from upstream
+## Changes from upstream
 
-### sumidoku source, built in
+### Native Sumidoku source
 
-point it at a [Sumidoku](https://github.com/Sumidoku/Sumidoku) server
-(mine runs on a raspberry pi) and every source installed on the server
-becomes a tab. no .aix importing, no 17 listing tabs.
+Connect to a Sumidoku server and each source installed on the server appears
+as its own tab, with that source's sort orders available as filters.
 
-- one tab per server source, with that source's real sort orders as filters
-- search with a source picker, or all sources at once. full per-source
-  filters (genres, status, ratings, etc) once you pick a source
-- hide 18+ and english only toggles, both on by default. hide 18+ also
-  hides whole primarily-nsfw sources and pushes genre/rating exclusions
-  to the server where the source supports it
-- opening a series adds it to the server library, so the server
-  auto-snapshots new chapters as cbz. reading streams from the server,
-  downloaded copies when they exist. progress writes back
-- server settings in the app: global settings plus a page per source,
-  written back to the pi. login/captcha webviews in-app too (comix
-  turnstile included, no safari trip)
-- download to server button: all / unread / latest 10 / custom range /
-  pick chapters. queues oldest first. live progress view, badges on
-  chapter rows, banner on the series page
-- categories from the server, mirrored into the app library
-- upcoming chapters: expected next chapter date per library series,
-  from release cadence. overdue ones say so
-- duplicates view: same series from multiple sources, duplicate
-  chapters from reuploads. nothing removed without a confirm tap
-- merged listings: same series across sources becomes one chapter list,
-  union by chapter number, each chapter badged with its source. handy
-  when one source is behind or dmca'd. unlink in home > merged series
-- smarter chapter reads: continue opens first unread, reading combined
-  ch3 marks 3.1/3.2 read and vice versa, in the app and on the server
-- locked chapters (mangadex dmca removals) are labeled unavailable and
-  tapping one jumps to an unlocked merged copy if there is one. they
-  can't actually be unlocked, the pages are gone
-- loading is cached hard: home/tabs render from disk and refresh behind,
-  slow sources time out per row instead of holding the whole tab
+- Search a single source or all sources at once, with full per-source
+  filters (genre, status, rating, and similar) after selecting a source
+- Opening a series adds it to the server library, where new chapters are
+  archived automatically. Reading streams from the server and uses
+  downloaded copies when available. Reading progress is written back
+- Server settings are available in the app, including a settings page per
+  source, with changes written back to the server. Web login flows,
+  including captcha verification, open in an in-app web view
+- Download chapters to the server (all, unread, latest, custom range, or a
+  selection), queued oldest first, with live progress and per-chapter status
+- Server categories, mirrored into the app library
+- Upcoming chapters, with expected release dates estimated from each
+  series' release cadence
+- Duplicate detection for series added from multiple sources and for
+  duplicate chapters, with removal only after confirmation
+- Merged listings: the same series from multiple sources is combined into
+  one chapter list, with each chapter labeled by its source. This helps
+  when one source is behind or has missing chapters
+- Continue reading opens the first unread chapter. Reading a combined
+  chapter marks its split parts as read, and vice versa, in the app and
+  on the server
+- Unavailable chapters (for example, chapters removed from MangaDex) are
+  labeled as such, and selecting one opens an available copy from another
+  source when one exists
+- Listings are cached on disk and refreshed in the background, and slow
+  sources time out per row instead of delaying the whole screen
 
-### page translation
+### Page translation
 
-ocr on device (vision), translate with your own google cloud or deepl
-key, english pills over the bubbles. tap to toggle original.
+Pages can be translated in the reader using on-device OCR (Vision) and a
+Google Cloud Translation or DeepL API key provided by the user. Translated
+text is overlaid on the page and can be toggled against the original.
 
-- per page button, auto-translate toggle, or translate whole chapter
-  from the reader navbar with progress + cancel
-- cached per page, re-reads are free. already-translated pages just
-  show translated
-- quota shown in settings (used / 500k google free tier, reset date)
-  and it warns before anything would cross the free quota instead of
-  silently billing. chapter translation stops at the boundary
-- key goes in settings > translation, stored on device. google free
-  tier is 500k chars/month renewing, deepl free is 1m one time
+- Translate a single page or a whole chapter, with progress and cancel
+- Translations are cached per page, so re-reading does not use quota
+- Usage against the provider's free tier is shown in settings, with a
+  warning before usage would exceed it
+- The API key is entered in Settings and stored on the device
 
-everything else is upstream aidoku: no ads, cbz local reading,
-komga/kavita/suwayomi built-ins, wasm sources, downloads, trackers
-(anilist etc), ocr dictionary lookup.
+All other functionality is upstream Aidoku: local CBZ reading, Komga,
+Kavita, and Suwayomi sources, WASM sources, downloads, trackers, and OCR
+dictionary lookup.
 
-## install
+## Installation
 
-i sideload with [BariStore](https://barismd.github.io/BariStore/).
-add this source url in baristore and install Aidoku+ from it:
+Aidoku+ is distributed for sideloading via
+[BariStore](https://barismd.github.io/BariStore/). Add this source URL in
+BariStore and install Aidoku+ from it:
 
 ```
 https://github.com/jsugijoto/Aidoku/releases/latest/download/apps.json
 ```
 
-updates show up there too. version is `0.9.<build>` so baristore
-doesn't confuse builds. ipas are also on the releases page if you
-use something else.
+Updates are published through the same source. Versions use the format
+`0.9.<build>`. IPA files are also available on the releases page.
 
-first run: browse tab > add source > sumidoku, put your server url
-(e.g. `http://100.x.x.x:3000` over tailscale), login only if your
-server has auth on.
+On first launch, add the Sumidoku source from the Browse tab and enter the
+server URL (for example, a Tailscale address such as
+`http://100.x.x.x:3000`). Login is only required if the server has
+authentication enabled.
 
-## building
+## Building
 
-pushes to main build on my macbook (self-hosted runner, label
-`aidoku-mac`) because github's xcode-27 runners basically never
-picked up jobs. workflow archives unsigned, publishes a release
-with the ipa + apps.json. needs xcode 27, upstream uses ios 27
-swiftui stuff.
+Pushes to `main` build on a self-hosted macOS runner (label `aidoku-mac`),
+since GitHub-hosted Xcode 27 runners were not reliably available. The
+workflow archives an unsigned build and publishes a release containing the
+IPA and `apps.json`. Xcode 27 is required, as upstream uses iOS 27 SwiftUI
+features.
 
-perf checks: `scripts/perf-sumidoku.py` benchmarks the server
-endpoints the app hits, `AidokuTests/SumidokuPerfTests.swift` has
-hot-path benchmarks (title normalization, adult filter, chapter
-union). server-local endpoints should be ~rtt, anything slower is
-a source scrape.
+Performance checks are in `scripts/perf-sumidoku.py`, which benchmarks the
+server endpoints the app uses, and `AidokuTests/SumidokuPerfTests.swift`,
+which covers hot paths such as title normalization and chapter merging.
 
-## credit / license
+## Credit and license
 
-all credit for the actual app goes to upstream
-[Aidoku](https://github.com/Aidoku/Aidoku) by Skittyblock and
-contributors. this is just my personal fork, not affiliated.
+Credit for the application itself goes to upstream
+[Aidoku](https://github.com/Aidoku/Aidoku) by Skittyblock and contributors.
+This is a personal fork and is not affiliated with the upstream project.
 
-same license as upstream: GPLv3 (see LICENSE), translations
-Apache 2.0. upstream CLA note still applies if you contribute
-back there.
+Licensed under GPLv3, the same as upstream (see LICENSE). Translations are
+Apache 2.0.
