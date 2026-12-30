@@ -1519,6 +1519,17 @@ actor SumidokuSourceRunner: Runner {
                 method: "POST",
                 body: Payload(key: serverKey, cookies: forward)
             )
+            // chapters opened before signing in may be cached as
+            // locked/preview pages; drop this source's chapter
+            // cache so they refetch with the new session
+            struct ClearCachePayload: Encodable, Sendable {
+                let sourceId: Int
+            }
+            _ = try? await helper.requestData(
+                path: "api/v1/cache/chapters/clear",
+                method: "POST",
+                body: ClearCachePayload(sourceId: sourceId)
+            )
             return true
         } catch {
             // sumidoku stores the cookies even when the source
