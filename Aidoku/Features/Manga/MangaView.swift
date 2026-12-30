@@ -32,6 +32,9 @@ struct MangaView: View {
 
     @State private var detailsLoaded = false
     @State private var descriptionExpanded = false
+    // edge sentinels only auto-expand after the initial
+    // anchor scroll settles, not on first render
+    @State private var windowExpansionArmed = false
 
     @State private var loadingAlert: UIAlertController?
 
@@ -86,9 +89,20 @@ struct MangaView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 } else {
-                    ForEach(viewModel.chapters.indices, id: \.self) { index in
+                    // huge chapter lists render a window around
+                    // the last-read chapter; scrolling to either
+                    // edge grows it by another window
+                    if viewModel.chapterWindowActive,
+                       viewModel.visibleChapterIndices.lowerBound > 0 {
+                        chapterWindowSentinel(up: true, proxy: proxy)
+                    }
+                    ForEach(Array(viewModel.visibleChapterIndices), id: \.self) { index in
                         let chapter = viewModel.chapters[index]
                         viewForChapter(chapter, index: index)
+                    }
+                    if viewModel.chapterWindowActive,
+                       viewModel.visibleChapterIndices.upperBound < viewModel.chapters.count {
+                        chapterWindowSentinel(up: false, proxy: proxy)
                     }
 
                     // hide the separator if there are no chapters, or all the chapters are filtered and the other section is shown
@@ -260,9 +274,16 @@ struct MangaView: View {
                     withAnimation {
                         proxy.scrollTo(targetChapterKey, anchor: .center)
                     }
+                } else if viewModel.chapterWindowActive,
+                          let anchorKey = viewModel.chapterWindowAnchorKey {
+                    // start at the last-read chapter (or the
+                    // oldest chapter when never read)
+                    proxy.scrollTo(anchorKey, anchor: .center)
                 }
                 self.openAction = nil
                 self.targetChapterKey = nil
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                windowExpansionArmed = true
 
                 await viewModel.syncTrackerProgress()
 
@@ -270,6 +291,9 @@ struct MangaView: View {
             }
             .onAppear {
                 viewModel.refreshReadButtonState()
+            }
+            .onDisappear {
+                Task { await viewModel.removePartialSink() }
             }
             .task {
                 // live server download badges/banner while this page
@@ -411,6 +435,56 @@ extension MangaView {
         .listRowInsets(.zero)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
+    }
+
+    // edge row of the chapter window: scrolling to it (or
+    // tapping it) loads the next window of chapters. growing
+    // upward restores the scroll position to the row that was
+    // at the top so the list doesn't jump
+    func chapterWindowSentinel(up: Bool, proxy: ScrollViewProxy) -> some View {
+        let hiddenCount = up
+            ? viewModel.visibleChapterIndices.lowerBound
+            : viewModel.chapters.count - viewModel.visibleChapterIndices.upperBound
+        return Button {
+            expandChapterWindow(up: up, proxy: proxy)
+        } label: {
+            HStack {
+                Spacer()
+                if up {
+                    Image(systemName: "chevron.up")
+                }
+                Text("\(hiddenCount) more chapters")
+                    .font(.subheadline)
+                if !up {
+                    Image(systemName: "chevron.down")
+                }
+                Spacer()
+            }
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 10)
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(.zero)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .onAppear {
+            guard windowExpansionArmed else { return }
+            expandChapterWindow(up: up, proxy: proxy)
+        }
+    }
+
+    func expandChapterWindow(up: Bool, proxy: ScrollViewProxy) {
+        let restoreKey = up
+            ? viewModel.chapters[viewModel.visibleChapterIndices.lowerBound].key
+            : nil
+        viewModel.expandChapterWindow(up: up)
+        if let restoreKey {
+            // let the new rows lay out, then put the previous
+            // top row back at the top
+            DispatchQueue.main.async {
+                proxy.scrollTo(restoreKey, anchor: .top)
+            }
+        }
     }
 
     var bottomSeparator: some View {

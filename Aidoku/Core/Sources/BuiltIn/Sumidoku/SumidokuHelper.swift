@@ -97,6 +97,56 @@ struct SumidokuHelper: Sendable {
     }
 
     struct EmptyBody: Encodable, Sendable {}
+
+    // ndjson streaming: sumidoku forwards a source's partial
+    // results as lines while the scrape runs, then a terminal
+    // event. yields one line at a time as they arrive
+    func streamLines<U: Encodable & Sendable>(
+        path: String,
+        method: String,
+        body: U?,
+        timeout: TimeInterval = 120
+    ) async throws -> AsyncThrowingStream<Data, Error> {
+        guard let url = URL(string: path, relativeTo: try getConfiguredServer()) else {
+            throw SourceError.message("INVALID_SERVER_URL")
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        request.httpMethod = method
+        request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = try Self.encoder.encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        authorize(request: &request)
+
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await URLSession.shared.bytes(for: request)
+        } catch {
+            throw SourceError.networkError
+        }
+        if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
+            if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
+                throw SourceError.message("NOT_LOGGED_IN")
+            }
+            throw SourceError.message("SERVER_ERROR_\(httpResponse.statusCode)")
+        }
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await line in bytes.lines where !line.isEmpty {
+                        continuation.yield(Data(line.utf8))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: SourceError.networkError)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
 }
 
 // MARK: Server checks / login

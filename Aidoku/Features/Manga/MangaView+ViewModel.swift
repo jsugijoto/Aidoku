@@ -18,6 +18,27 @@ extension MangaView {
         @Published var chapters: [AidokuRunner.Chapter] = []
         @Published var otherDownloadedChapters: [AidokuRunner.Chapter] = []
 
+        // chapter list window: huge lists render ~100 rows
+        // around the last-read chapter (the oldest chapter if
+        // never read) and grow as the user scrolls either way.
+        // the full list stays in chapters, so continue reading,
+        // unread counts, downloads and the reader are unaffected
+        static let chapterWindowSize = 100
+        @Published var chapterWindow: Range<Int> = 0..<0
+        @Published var chapterWindowAnchorKey: String?
+        private var chapterWindowReady = false
+
+        var chapterWindowActive: Bool {
+            chapterWindowReady && chapters.count > Self.chapterWindowSize
+        }
+
+        var visibleChapterIndices: Range<Int> {
+            guard chapterWindowActive else { return chapters.indices }
+            let lower = min(max(chapterWindow.lowerBound, 0), chapters.count)
+            let upper = min(max(chapterWindow.upperBound, lower), chapters.count)
+            return lower..<upper
+        }
+
         @Published var readingHistory: [String: (page: Int, date: Int)] = [:]
         @Published var downloadProgress: [String: Float] = [:] // chapterId: progress
         @Published var downloadStatus: [String: DownloadStatus] = [:] // chapterId: status
@@ -412,16 +433,25 @@ extension MangaView.ViewModel {
                 self.manga = newManga
                 self.chapters = filteredChapters()
             }
-        } else if let source {
-            // load new data from source
-            await source.partialMangaPublisher?.sink { @Sendable newManga in
-                Task { @MainActor in
-                    withAnimation {
-                        self.manga = self.manga.copy(from: newManga)
-                        self.chapters = self.filteredChapters()
-                    }
+            // sumidoku series refresh chapters in the background
+            // and publish the updated list; pick it up live
+            if let source, manga.sourceKey.hasPrefix("sumidoku") {
+                await installPartialSink(source: source)
+                let manga = manga
+                Task {
+                    _ = try? await source.getMangaUpdate(
+                        manga: manga,
+                        needsDetails: false,
+                        needsChapters: true
+                    )
                 }
             }
+        } else if let source {
+            // load new data from source, rendering partial
+            // snapshots as they stream in. the sink stays
+            // installed while the view is open so background
+            // refreshes land live; MangaView removes it on exit
+            await installPartialSink(source: source)
             do {
                 let newManga = try await source.getMangaUpdate(
                     manga: manga,
@@ -439,12 +469,30 @@ extension MangaView.ViewModel {
                     self.error = error
                 }
             }
-            await source.partialMangaPublisher?.removeSink()
         }
         await fetchDownloadedChapters()
         await loadDownloadStatus()
         updateReadButton()
+        resetChapterWindow()
         initialDataLoaded = true
+    }
+
+    func installPartialSink(source: AidokuRunner.Source) async {
+        await source.partialMangaPublisher?.sink { @Sendable newManga in
+            Task { @MainActor in
+                guard newManga.key == self.manga.key else { return }
+                withAnimation {
+                    self.manga = self.manga.copy(from: newManga)
+                    self.chapters = self.filteredChapters()
+                }
+                self.clampChapterWindow()
+                self.updateReadButton()
+            }
+        }
+    }
+
+    func removePartialSink() async {
+        await source?.partialMangaPublisher?.removeSink()
     }
 
     func fetchDownloadedChapters() async {
@@ -519,6 +567,7 @@ extension MangaView.ViewModel {
             CoreDataManager.shared.hasLibraryManga(mangaId: mangaId, context: context)
         }
 
+        await installPartialSink(source: source)
         do {
             let oldManga = self.manga
             var newManga = try await source.getMangaUpdate(
@@ -617,6 +666,7 @@ extension MangaView.ViewModel {
         }
 
         updateReadButton()
+        clampChapterWindow()
     }
 
     private func loadDownloadStatus() async {
@@ -698,6 +748,73 @@ extension MangaView.ViewModel {
         chapters + otherDownloadedChapters
     }
 
+    // center the window on the continue chapter, else the most
+    // recently read chapter, else the oldest chapter so a
+    // never-read series starts from the beginning
+    func resetChapterWindow() {
+        guard chapters.count > Self.chapterWindowSize else {
+            chapterWindow = chapters.indices
+            chapterWindowAnchorKey = nil
+            chapterWindowReady = true
+            return
+        }
+        let anchorIndex: Int
+        if let nextChapter,
+           let index = chapters.firstIndex(where: { $0.key == nextChapter.key }) {
+            anchorIndex = index
+        } else if let lastRead = chapters.enumerated()
+            .filter({ readingHistory[$0.element.key] != nil })
+            .max(by: {
+                (readingHistory[$0.element.key]?.date ?? 0)
+                    < (readingHistory[$1.element.key]?.date ?? 0)
+            }) {
+            anchorIndex = lastRead.offset
+        } else {
+            // oldest chapter: last in newest-first order, first
+            // when sorted ascending
+            anchorIndex = chapterSortAscending ? 0 : chapters.count - 1
+        }
+        chapterWindow = Self.chapterWindowRange(
+            count: chapters.count,
+            anchor: anchorIndex,
+            size: Self.chapterWindowSize
+        )
+        chapterWindowAnchorKey = chapters[anchorIndex].key
+        chapterWindowReady = true
+    }
+
+    static func chapterWindowRange(count: Int, anchor: Int, size: Int) -> Range<Int> {
+        guard count > size else { return 0..<count }
+        let lower = min(max(anchor - size / 2, 0), count - size)
+        return lower..<(lower + size)
+    }
+
+    func expandChapterWindow(up: Bool) {
+        guard chapterWindowActive else { return }
+        if up {
+            let lower = max(chapterWindow.lowerBound - Self.chapterWindowSize, 0)
+            guard lower < chapterWindow.lowerBound else { return }
+            chapterWindow = lower..<chapterWindow.upperBound
+        } else {
+            let upper = min(chapterWindow.upperBound + Self.chapterWindowSize, chapters.count)
+            guard upper > chapterWindow.upperBound else { return }
+            chapterWindow = chapterWindow.lowerBound..<upper
+        }
+    }
+
+    // keep the window valid when the chapter list is replaced
+    // underneath it (background refresh landing, partials)
+    func clampChapterWindow() {
+        guard chapterWindowReady else { return }
+        if chapters.count <= Self.chapterWindowSize {
+            chapterWindow = chapters.indices
+            return
+        }
+        let lower = min(chapterWindow.lowerBound, chapters.count - 1)
+        let upper = min(max(chapterWindow.upperBound, lower + 1), chapters.count)
+        chapterWindow = lower..<upper
+    }
+
     // resolve selected chapter keys, which can come from either the chapter list
     // or the separate downloaded chapters section
     func chapters(forKeys keys: Set<String>) -> [AidokuRunner.Chapter] {
@@ -738,6 +855,9 @@ extension MangaView.ViewModel {
             chapters = filteredChapters()
         }
         updateReadButton()
+        if initialDataLoaded {
+            resetChapterWindow()
+        }
         if bookmarked {
             Task {
                 await saveFilters()

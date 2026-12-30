@@ -40,6 +40,16 @@ actor SumidokuSourceRunner: Runner {
     let sourceKey: String
     let helper: SumidokuHelper
 
+    // partial manga snapshots while a series registers or
+    // refreshes server-side, so the chapter list fills in
+    // page by page instead of after the whole scrape
+    let partialMangaPublisher: SinglePublisher<AidokuRunner.Manga>? = .init()
+    // series with a background chapter refresh already running,
+    // and when each last refreshed, so library-wide update
+    // checks don't turn into a scrape storm
+    private var backgroundRefreshing: Set<String> = []
+    private var lastBackgroundRefresh: [String: Date] = [:]
+
     let features: SourceFeatures = .init(
         providesListings: true,
         providesHome: true,
@@ -952,35 +962,95 @@ actor SumidokuSourceRunner: Runner {
         throw SourceError.message("INVALID_KEY")
     }
 
+    // register a listing/search series, streaming partial
+    // snapshots to the manga view as the source scrapes.
+    // fresh is true when the server actually scraped (partial
+    // events arrived); an already-registered series answers
+    // with a plain id and no scrape
+    private func registerStreaming(manga: AidokuRunner.Manga) async throws -> (id: Int, fresh: Bool) {
+        let rest = manga.key.dropFirst(2)
+        guard let separator = rest.firstIndex(of: ":"),
+              let sourceId = Int(rest[..<separator])
+        else {
+            throw SourceError.message("INVALID_KEY")
+        }
+        struct RegisterBody: Encodable, Sendable {
+            let sourceId: Int
+            let mangaKey: String
+        }
+        let baseUrl = try helper.getConfiguredServer()
+        let lines = try await helper.streamLines(
+            path: "api/v1/manga",
+            method: "POST",
+            body: RegisterBody(
+                sourceId: sourceId,
+                mangaKey: String(rest[rest.index(after: separator)...])
+            )
+        )
+        var fresh = false
+        for try await line in lines {
+            if let event = try? SumidokuHelper.decoder.decode(SumidokuStreamEvent.self, from: line) {
+                switch event.type {
+                    case "manga":
+                        fresh = true
+                        if let partial = event.manga {
+                            await partialMangaPublisher?.send(partial.intoManga(
+                                sourceKey: sourceKey,
+                                serverSourceId: sourceId,
+                                baseUrl: baseUrl,
+                                keyOverride: manga.key,
+                                fallbackTitle: manga.title
+                            ))
+                        }
+                    case "final":
+                        if let id = event.payload?.id {
+                            return (id, fresh)
+                        }
+                    case "error":
+                        throw SourceError.message(event.error?.message ?? "SERVER_ERROR")
+                    default:
+                        break
+                }
+            } else if let response = try? SumidokuHelper.decoder.decode(SumidokuIdResponse.self, from: line) {
+                // already registered: buffered id, no scrape ran
+                return (response.id, false)
+            }
+        }
+        throw SourceError.message("INVALID_RESPONSE")
+    }
+
     func getMangaUpdate(manga: AidokuRunner.Manga, needsDetails: Bool, needsChapters: Bool) async throws -> AidokuRunner.Manga {
-        let mangaId = try await resolveMangaId(key: manga.key)
         let baseUrl = try helper.getConfiguredServer()
         var manga = manga
 
-        // details and chapters are independent server scrapes;
-        // run them together instead of back to back, and keep
-        // the dto around so merged chapters don't refetch it
-        // known series: server db copy renders immediately, a
-        // background refresh warms the server for next open
-        // (library update checks already run every 6h server
-        // side). brand-new series still force a scrape, their
-        // chapter list may not exist server-side yet
-        let knownSeries = manga.key.hasPrefix("m:")
-        let refreshSuffix = knownSeries ? "" : "?refresh=1"
-        if knownSeries && (needsDetails || needsChapters) {
-            let helper = helper
-            Task.detached {
-                _ = try? await helper.requestData(
-                    path: "api/v1/manga/\(mangaId)/chapters?refresh=1",
-                    method: "GET", body: Optional<SumidokuHelper.EmptyBody>.none
-                )
-            }
+        // opening a series registers it server-side, streaming
+        // partial chapters into the view as pages land. after
+        // that the db copy is complete, so details/chapters
+        // come straight from the db; re-scraping here used to
+        // double the wait on huge series. known series render
+        // the db copy immediately and refresh in the
+        // background, publishing the updated list when it
+        // lands (library checks also run every 6h server side)
+        let mangaId: Int
+        let justScraped: Bool
+        if manga.key.hasPrefix("m:"), let id = Int(manga.key.dropFirst(2)) {
+            mangaId = id
+            justScraped = false
+        } else if manga.key.hasPrefix("s:") {
+            let registered = try await registerStreaming(manga: manga)
+            mangaId = registered.id
+            justScraped = registered.fresh
+        } else {
+            throw SourceError.message("INVALID_KEY")
+        }
+        if !justScraped && (needsDetails || needsChapters) {
+            refreshChaptersInBackground(manga: manga, mangaId: mangaId)
         }
         async let detailsTask: SumidokuManga? = needsDetails
-            ? try await helper.request(path: "api/v1/manga/\(mangaId)\(refreshSuffix)", timeout: 65)
+            ? try await helper.request(path: "api/v1/manga/\(mangaId)", timeout: 65)
             : nil
         async let chaptersTask: [SumidokuDuplicates.Chapter]? = needsChapters
-            ? try await helper.request(path: "api/v1/manga/\(mangaId)/chapters\(refreshSuffix)", timeout: 65)
+            ? try await helper.request(path: "api/v1/manga/\(mangaId)/chapters", timeout: 65)
             : nil
         let detailsDto = try await detailsTask
         let fetchedChapters = try await chaptersTask
@@ -1063,6 +1133,38 @@ actor SumidokuSourceRunner: Runner {
             }
         }
         return manga
+    }
+
+    // scrape fresh chapters server-side without blocking the
+    // open, then publish the updated manga so an open view
+    // picks up new chapters when they land
+    private func refreshChaptersInBackground(manga: AidokuRunner.Manga, mangaId: Int) {
+        guard !backgroundRefreshing.contains(manga.key) else { return }
+        if let last = lastBackgroundRefresh[manga.key],
+           Date().timeIntervalSince(last) < 600 {
+            return
+        }
+        backgroundRefreshing.insert(manga.key)
+        lastBackgroundRefresh[manga.key] = Date()
+        let helper = helper
+        Task {
+            defer { backgroundRefreshing.remove(manga.key) }
+            // comix refreshes pace chapter pages and can take
+            // most of a minute; the old 30s cap abandoned them
+            guard (try? await helper.requestData(
+                path: "api/v1/manga/\(mangaId)/chapters?refresh=1",
+                method: "GET",
+                body: Optional<SumidokuHelper.EmptyBody>.none,
+                timeout: 120
+            )) != nil else { return }
+            if let updated = try? await getMangaUpdate(
+                manga: manga,
+                needsDetails: false,
+                needsChapters: true
+            ) {
+                await partialMangaPublisher?.send(updated)
+            }
+        }
     }
 
     func getPageList(manga: AidokuRunner.Manga, chapter: AidokuRunner.Chapter) async throws -> [AidokuRunner.Page] {

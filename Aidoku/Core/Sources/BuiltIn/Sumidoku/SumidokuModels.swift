@@ -379,3 +379,105 @@ struct SumidokuPage: Decodable, Sendable {
         }
     }
 }
+
+// one ndjson line from a streaming register/refresh: partial
+// manga snapshots while the source scrapes, then a terminal
+// final or error event
+struct SumidokuStreamEvent: Decodable, Sendable {
+    let type: String
+    let manga: SumidokuPartialManga?
+    let payload: SumidokuIdResponse?
+    let error: StreamError?
+
+    struct StreamError: Decodable, Sendable {
+        let code: String?
+        let message: String?
+    }
+}
+
+// a source's partial manga snapshot, in the aidoku source
+// shape rather than sumidoku's db shape. chapter keys are the
+// source's own, not server chapter ids, so partial chapters
+// are display-only placeholders until the final list lands
+struct SumidokuPartialManga: Decodable, Sendable {
+    let key: String?
+    let title: String?
+    let cover: String?
+    let artists: [String]?
+    let authors: [String]?
+    let description: String?
+    let url: String?
+    let tags: [String]?
+    let status: String?
+    let contentRating: String?
+    let viewer: String?
+    let chapters: [SumidokuPartialChapter]?
+
+    enum CodingKeys: String, CodingKey {
+        case key, title, cover, artists, authors, description, url, tags, status, viewer, chapters
+        case contentRating = "content_rating"
+    }
+
+    func intoManga(
+        sourceKey: String,
+        serverSourceId: Int,
+        baseUrl: URL,
+        keyOverride: String,
+        fallbackTitle: String
+    ) -> AidokuRunner.Manga {
+        var manga = SumidokuManga(
+            id: nil,
+            sourceId: serverSourceId,
+            inLibrary: nil,
+            key: key ?? "",
+            title: title?.isEmpty == false ? title! : fallbackTitle,
+            cover: cover,
+            artists: artists,
+            authors: authors,
+            description: description,
+            url: url,
+            tags: tags,
+            status: status,
+            contentRating: contentRating,
+            viewer: viewer
+        ).intoManga(sourceKey: sourceKey, baseUrl: baseUrl, keyOverride: keyOverride)
+        if let chapters {
+            manga.chapters = chapters.map { $0.intoPlaceholderChapter() }
+        }
+        return manga
+    }
+}
+
+struct SumidokuPartialChapter: Decodable, Sendable {
+    let key: String
+    let title: String?
+    let chapterNumber: Float?
+    let volumeNumber: Float?
+    let dateUploaded: Int?
+    let scanlators: [String]?
+    let url: String?
+    let language: String?
+
+    enum CodingKeys: String, CodingKey {
+        case key, title, scanlators, url, language
+        case chapterNumber = "chapter_number"
+        case volumeNumber = "volume_number"
+        case dateUploaded = "date_uploaded"
+    }
+
+    // locked so it can't open the reader before the real
+    // chapter list (with server ids) replaces it
+    func intoPlaceholderChapter() -> AidokuRunner.Chapter {
+        .init(
+            key: "partial:\(key)",
+            title: title?.isEmpty == false ? title : nil,
+            chapterNumber: chapterNumber,
+            volumeNumber: volumeNumber,
+            dateUploaded: dateUploaded.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            scanlators: ["Loading chapters…"],
+            url: url.flatMap { $0.isEmpty ? nil : URL(string: $0) },
+            language: language?.isEmpty == false ? language : nil,
+            locked: true
+        )
+    }
+}
