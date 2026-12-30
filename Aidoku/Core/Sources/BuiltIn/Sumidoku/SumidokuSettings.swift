@@ -349,19 +349,16 @@ extension SumidokuSourceRunner {
                     return nil
                 }
                 let key = "src\(sourceId).\(item.key)"
-                // seed the logged-in marker from the server, but only
-                // while the stored verify cookie is still fresh, so an
-                // expired captcha shows the verify button again
+                // seed the logged-in marker from the cookies stored
+                // on the server, but only while one is still fresh,
+                // so an expired captcha or login shows the button
+                // again instead of a stale logged-in state
+                let cookieKeys = values["\(item.key).keys"]?.strings ?? []
                 let cookieValues = values["\(item.key).values"]?.strings ?? []
-                let fresh = cookieValues.contains { value in
-                    guard let timestamp = value.split(separator: ".").first
-                        .flatMap({ TimeInterval($0) })
-                    else {
-                        return false
-                    }
-                    return Date().timeIntervalSince1970 - timestamp < 30 * 60
+                let fresh = zip(cookieKeys, cookieValues).contains { name, value in
+                    SumidokuSourceRunner.webLoginCookieFresh(name: name, value: value)
                 }
-                if values[item.key]?.string == "logged_in", fresh || cookieValues.isEmpty {
+                if fresh || (values[item.key]?.string == "logged_in" && cookieValues.isEmpty) {
                     UserDefaults.standard.set("logged_in", forKey: "\(sourceKey).\(key)")
                 } else {
                     UserDefaults.standard.removeObject(forKey: "\(sourceKey).\(key)")

@@ -1476,6 +1476,18 @@ actor SumidokuSourceRunner: Runner {
             return false
         }
         var forward = cookies
+        if serverKey == "login" {
+            // account logins (e.g. reaper novels): cookie changes
+            // fire for every cookie the page sets, only forward a
+            // fresh wordpress session cookie so junk updates can't
+            // clobber a good login stored on the server. the source
+            // then validates it live before we close the webview
+            forward = cookies.filter {
+                $0.key.hasPrefix("wordpress_logged_in_")
+                    && Self.webLoginCookieFresh(name: $0.key, value: $0.value)
+            }
+            guard !forward.isEmpty else { return false }
+        }
         if serverKey == "verify" {
             // cookie changes fire for every cookie the page sets;
             // only forward once a fresh waf_pass exists, so a junk
@@ -1502,8 +1514,45 @@ actor SumidokuSourceRunner: Runner {
             )
             return true
         } catch {
+            // sumidoku stores the cookies even when the source
+            // rejects them; clear them back out so a failed login
+            // doesn't leave a dead session on the server
+            struct ClearPayload: Encodable, Sendable {
+                let key: String
+                let clearCookies: Bool
+            }
+            _ = try? await helper.requestData(
+                path: "api/v1/sources/\(sourceId)/login/logout",
+                method: "POST",
+                body: ClearPayload(key: serverKey, clearCookies: true)
+            )
             return false
         }
+    }
+
+    // is a stored web-login cookie still usable? comix's waf_pass
+    // starts with its issue timestamp and lasts 30 minutes;
+    // wordpress session cookies are username|expiry|token|hmac
+    static func webLoginCookieFresh(name: String, value: String) -> Bool {
+        if name == "waf_pass" {
+            guard let timestamp = value.split(separator: ".").first
+                .flatMap({ TimeInterval($0) })
+            else {
+                return false
+            }
+            return Date().timeIntervalSince1970 - timestamp < 30 * 60
+        }
+        if name.hasPrefix("wordpress_logged_in_") {
+            let decoded = value
+                .replacingOccurrences(of: "%7C", with: "|")
+                .replacingOccurrences(of: "%7c", with: "|")
+            let parts = decoded.split(separator: "|")
+            guard parts.count >= 2, let expiry = TimeInterval(parts[1]) else {
+                return false
+            }
+            return expiry > Date().timeIntervalSince1970
+        }
+        return false
     }
 
     static func parseSourceLoginKey(_ key: String) -> (Int, String)? {
@@ -1535,6 +1584,14 @@ actor SumidokuSourceRunner: Runner {
                     method: "POST",
                     body: Payload(key: serverKey, clearCookies: true)
                 )
+                if serverKey == "login" {
+                    // also drop any manually pasted cookie fallback
+                    _ = try? await helper.requestData(
+                        path: "api/v1/sources/\(sourceId)/settings",
+                        method: "PUT",
+                        body: ["cookie": ""]
+                    )
+                }
             }
             return
         }
