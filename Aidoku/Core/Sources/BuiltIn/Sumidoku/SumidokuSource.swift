@@ -1291,6 +1291,27 @@ actor SumidokuSourceRunner: Runner {
         }
     }
 
+    // progress write-back rides on image requests, so text chapters
+    // (one text page, no images) never reported completion to the
+    // server. HistoryManager calls this when chapters are marked
+    // read locally, which covers finishing a text chapter and
+    // manual mark-as-read; image chapters just re-send isRead.
+    static func syncReadChapters(sourceKey: String, chapterKeys: [String]) async {
+        let writeBack = UserDefaults.standard.object(forKey: "\(sourceKey).progressWriteBack") as? Bool ?? true
+        guard writeBack else { return }
+        struct ReadBody: Encodable, Sendable {
+            let isRead: Bool
+        }
+        let helper = SumidokuHelper(sourceKey: sourceKey)
+        for key in chapterKeys where Int(key) != nil {
+            _ = try? await helper.requestData(
+                path: "api/v1/chapter/\(key)",
+                method: "PATCH",
+                body: ReadBody(isRead: true)
+            )
+        }
+    }
+
     func getSettings() async throws -> [Setting] {
         // toggles that default on
         UserDefaults.standard.register(defaults: [

@@ -145,6 +145,15 @@ extension HistoryManager {
                 chapters: chapters,
                 progress: .init(completed: true, page: 0)
             )
+
+            // sumidoku progress normally syncs via image requests;
+            // text chapters have none, so report completion here
+            if mangaId.sourceKey.hasPrefix(SumidokuSourceRunner.sourceKeyPrefix) {
+                await SumidokuSourceRunner.syncReadChapters(
+                    sourceKey: mangaId.sourceKey,
+                    chapterKeys: chapters.map(\.key)
+                )
+            }
         }
     }
 
