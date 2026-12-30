@@ -938,10 +938,14 @@ actor SumidokuSourceRunner: Runner {
                 let sourceId: Int
                 let mangaKey: String
             }
+            // registering scrapes details+chapters server-side;
+            // comix chapter pacing makes huge series take ~50s,
+            // past the default 30s cap but inside the server's 60s
             let response: SumidokuIdResponse = try await helper.request(
                 path: "api/v1/manga",
                 method: "POST",
-                body: RegisterBody(sourceId: sourceId, mangaKey: String(rest[rest.index(after: separator)...]))
+                body: RegisterBody(sourceId: sourceId, mangaKey: String(rest[rest.index(after: separator)...])),
+                timeout: 65
             )
             return response.id
         }
@@ -973,10 +977,10 @@ actor SumidokuSourceRunner: Runner {
             }
         }
         async let detailsTask: SumidokuManga? = needsDetails
-            ? try await helper.request(path: "api/v1/manga/\(mangaId)\(refreshSuffix)")
+            ? try await helper.request(path: "api/v1/manga/\(mangaId)\(refreshSuffix)", timeout: 65)
             : nil
         async let chaptersTask: [SumidokuDuplicates.Chapter]? = needsChapters
-            ? try await helper.request(path: "api/v1/manga/\(mangaId)/chapters\(refreshSuffix)")
+            ? try await helper.request(path: "api/v1/manga/\(mangaId)/chapters\(refreshSuffix)", timeout: 65)
             : nil
         let detailsDto = try await detailsTask
         let fetchedChapters = try await chaptersTask

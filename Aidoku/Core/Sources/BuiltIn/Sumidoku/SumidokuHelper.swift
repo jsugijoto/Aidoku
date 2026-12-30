@@ -47,9 +47,10 @@ struct SumidokuHelper: Sendable {
     func request<T: Decodable & Sendable, U: Encodable & Sendable>(
         path: String,
         method: String,
-        body: U?
+        body: U?,
+        timeout: TimeInterval = 30
     ) async throws -> T {
-        let data = try await requestData(path: path, method: method, body: body)
+        let data = try await requestData(path: path, method: method, body: body, timeout: timeout)
         do {
             return try Self.decoder.decode(T.self, from: data)
         } catch {
