@@ -27,6 +27,15 @@
       "tintColor": "ff375f",
       "versions": [
         {
+          "version": "0.9.1066",
+          "buildVersion": "1066",
+          "date": "2026-12-29",
+          "localizedDescription": "Aidoku with a built-in Sumidoku source.",
+          "downloadURL": "https://github.com/jsugijoto/Aidoku/releases/download/v0.9.1066/AidokuPlus-v0.9.1066.ipa",
+          "size": 15375207,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.9.1065",
           "buildVersion": "1065",
           "date": "2026-12-29",
@@ -105,15 +114,6 @@
           "localizedDescription": "Aidoku with a built-in Sumidoku source.",
           "downloadURL": "https://github.com/jsugijoto/Aidoku/releases/download/v0.9.1057/AidokuPlus-v0.9.1057.ipa",
           "size": 15345514,
-          "minOSVersion": "15.0"
-        },
-        {
-          "version": "0.9.1054",
-          "buildVersion": "1054",
-          "date": "2026-12-29",
-          "localizedDescription": "Aidoku with a built-in Sumidoku source.",
-          "downloadURL": "https://github.com/jsugijoto/Aidoku/releases/download/v0.9.1054/AidokuPlus-v0.9.1054.ipa",
-          "size": 15218671,
           "minOSVersion": "15.0"
         }
       ]
