@@ -174,6 +174,23 @@ extension MangaView.ViewModel {
     }
 
     private func registerSourceNotifications() {
+        // partial manga snapshots streaming in while a sumidoku
+        // series registers or refreshes server-side
+        NotificationCenter.default.publisher(for: .sumidokuPartialManga)
+            .sink { [weak self] output in
+                Task { @MainActor in
+                    guard let self,
+                          let newManga = output.object as? AidokuRunner.Manga,
+                          newManga.key == self.manga.key,
+                          newManga.sourceKey == self.manga.sourceKey
+                    else {
+                        return
+                    }
+                    self.applyPartialManga(newManga)
+                }
+            }
+            .store(in: &cancellables)
+
         for notification in [Notification.Name.sourceLoaded, Notification.Name.sourceUnloaded] {
             NotificationCenter.default.publisher(for: notification)
                 .sink { [weak self] output in
@@ -481,14 +498,18 @@ extension MangaView.ViewModel {
         await source.partialMangaPublisher?.sink { @Sendable newManga in
             Task { @MainActor in
                 guard newManga.key == self.manga.key else { return }
-                withAnimation {
-                    self.manga = self.manga.copy(from: newManga)
-                    self.chapters = self.filteredChapters()
-                }
-                self.clampChapterWindow()
-                self.updateReadButton()
+                self.applyPartialManga(newManga)
             }
         }
+    }
+
+    func applyPartialManga(_ newManga: AidokuRunner.Manga) {
+        withAnimation {
+            manga = manga.copy(from: newManga)
+            chapters = filteredChapters()
+        }
+        clampChapterWindow()
+        updateReadButton()
     }
 
     func removePartialSink() async {

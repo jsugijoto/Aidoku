@@ -34,16 +34,28 @@ extension AidokuRunner.Source {
     }
 }
 
+extension Notification.Name {
+    static let sumidokuPartialManga = Self("sumidokuPartialManga")
+}
+
 actor SumidokuSourceRunner: Runner {
     static let sourceKeyPrefix = "sumidoku"
+
+    static func postPartial(_ manga: AidokuRunner.Manga) {
+        NotificationCenter.default.post(
+            name: .sumidokuPartialManga,
+            object: manga
+        )
+    }
 
     let sourceKey: String
     let helper: SumidokuHelper
 
     // partial manga snapshots while a series registers or
-    // refreshes server-side, so the chapter list fills in
-    // page by page instead of after the whole scrape
-    let partialMangaPublisher: SinglePublisher<AidokuRunner.Manga>? = .init()
+    // refreshes server-side go out as notifications (the
+    // runner partial publisher can't be created outside
+    // AidokuRunner), so the chapter list fills in page by
+    // page instead of after the whole scrape
     // series with a background chapter refresh already running,
     // and when each last refreshed, so library-wide update
     // checks don't turn into a scrape storm
@@ -994,7 +1006,7 @@ actor SumidokuSourceRunner: Runner {
                     case "manga":
                         fresh = true
                         if let partial = event.manga {
-                            await partialMangaPublisher?.send(partial.intoManga(
+                            Self.postPartial(partial.intoManga(
                                 sourceKey: sourceKey,
                                 serverSourceId: sourceId,
                                 baseUrl: baseUrl,
@@ -1162,7 +1174,7 @@ actor SumidokuSourceRunner: Runner {
                 needsDetails: false,
                 needsChapters: true
             ) {
-                await partialMangaPublisher?.send(updated)
+                Self.postPartial(updated)
             }
         }
     }
