@@ -1024,7 +1024,10 @@ actor SumidokuSourceRunner: Runner {
                             return (id, fresh)
                         }
                     case "error":
-                        throw SourceError.message(event.error?.message ?? "SERVER_ERROR")
+                        throw SourceError.message(SumidokuCaptcha.streamErrorMessage(
+                            code: event.error?.code,
+                            message: event.error?.message
+                        ))
                     default:
                         break
                 }
@@ -1054,7 +1057,25 @@ actor SumidokuSourceRunner: Runner {
             mangaId = id
             justScraped = false
         } else if manga.key.hasPrefix("s:") {
-            let registered = try await registerStreaming(manga: manga)
+            // registering scrapes server-side, so this is where a
+            // captcha/waf challenge surfaces on first open: prompt
+            // for the web login and retry the register once
+            let registered: (id: Int, fresh: Bool)
+            do {
+                registered = try await registerStreaming(manga: manga)
+            } catch {
+                guard SumidokuCaptcha.isCaptchaError(error) else { throw error }
+                let prompt = await promptForCaptcha(manga: manga, chapter: nil)
+                guard prompt.solved else { throw error }
+                do {
+                    registered = try await registerStreaming(manga: manga)
+                } catch {
+                    if SumidokuCaptcha.isCaptchaError(error), let key = prompt.key {
+                        await SumidokuCaptchaPrompt.shared.noteRetryFailed(key: key)
+                    }
+                    throw error
+                }
+            }
             mangaId = registered.id
             justScraped = registered.fresh
         } else {
@@ -1187,7 +1208,27 @@ actor SumidokuSourceRunner: Runner {
     func getPageList(manga: AidokuRunner.Manga, chapter: AidokuRunner.Chapter) async throws -> [AidokuRunner.Page] {
         guard let chapterId = Int(chapter.key) else { throw SourceError.message("INVALID_KEY") }
         let baseUrl = try helper.getConfiguredServer()
-        let pages: [SumidokuPage] = try await helper.request(path: "api/v1/chapter/\(chapterId)/pages")
+        let pages: [SumidokuPage]
+        do {
+            pages = try await helper.request(path: "api/v1/chapter/\(chapterId)/pages")
+        } catch {
+            // captcha/waf challenge (e.g. comix waf_pass expired):
+            // present the source's web login over the reader and
+            // retry once. the reader just awaits this call with no
+            // timeout, so suspending here keeps it on its loading
+            // state until the sheet resolves
+            guard SumidokuCaptcha.isCaptchaError(error) else { throw error }
+            let prompt = await promptForCaptcha(manga: manga, chapter: chapter)
+            guard prompt.solved else { throw error }
+            do {
+                pages = try await helper.request(path: "api/v1/chapter/\(chapterId)/pages")
+            } catch {
+                if SumidokuCaptcha.isCaptchaError(error), let key = prompt.key {
+                    await SumidokuCaptchaPrompt.shared.noteRetryFailed(key: key)
+                }
+                throw error
+            }
+        }
         let total = pages.count
         return pages.enumerated().compactMap { index, page in
             if case let .text(text) = page.content {
@@ -1204,6 +1245,76 @@ actor SumidokuSourceRunner: Runner {
                 "chapterNumber": chapter.chapterNumber.map { "\($0)" } ?? ""
             ]))
         }
+    }
+
+    // present the web login for the server source behind this
+    // manga/chapter and wait for the user to solve it. solved
+    // means retry the failed fetch once; key identifies the
+    // prompt for cooldown bookkeeping if that retry still fails.
+    // note the background chapter refresh deliberately doesn't
+    // prompt: it also runs from library update checks, and a
+    // sheet appearing unprompted there would be a surprise. the
+    // chapter tap that follows prompts through getPageList
+    private func promptForCaptcha(
+        manga: AidokuRunner.Manga,
+        chapter: AidokuRunner.Chapter?
+    ) async -> (solved: Bool, key: String?) {
+        guard let sourceId = await captchaSourceId(manga: manga, chapter: chapter),
+              let doc: SumidokuSourceSettingsDoc = try? await helper.request(
+                  path: "api/v1/sources/\(sourceId)/settings"
+              ),
+              let item = SumidokuCaptcha.webLoginItem(from: doc)
+        else {
+            return (false, nil)
+        }
+        let loginKey = "src\(sourceId).\(item.key)"
+        let promptKey = "\(sourceKey)|\(loginKey)"
+        let defaultsKey = "\(sourceKey).\(loginKey)"
+        let solved = await SumidokuCaptchaPrompt.shared.prompt(
+            key: promptKey,
+            sourceKey: sourceKey,
+            item: item
+        ) { cookies in
+            guard (try? await self.handleWebLogin(key: loginKey, cookies: cookies)) == true else {
+                return false
+            }
+            // mirror the settings sheet's logged-in marker and
+            // stored cookies, so the settings row agrees
+            let keys = Array(cookies.keys)
+            UserDefaults.standard.set(keys, forKey: defaultsKey + ".keys")
+            UserDefaults.standard.set(keys.map { cookies[$0]! }, forKey: defaultsKey + ".values")
+            UserDefaults.standard.set("logged_in", forKey: defaultsKey)
+            return true
+        }
+        return (solved, promptKey)
+    }
+
+    // which server source a manga/chapter belongs to. chapter
+    // keys are bare server chapter ids with no source encoded,
+    // so: unregistered series carry the source in their key,
+    // registered ones resolve through the manga dto, and a
+    // merged chapter from a linked copy is identified by its
+    // origin badge (first scanlator) matching a saved link
+    private func captchaSourceId(
+        manga: AidokuRunner.Manga,
+        chapter: AidokuRunner.Chapter?
+    ) async -> Int? {
+        if manga.key.hasPrefix("s:") {
+            let rest = manga.key.dropFirst(2)
+            guard let separator = rest.firstIndex(of: ":") else { return nil }
+            return Int(rest[..<separator])
+        }
+        guard manga.key.hasPrefix("m:"), let mangaId = Int(manga.key.dropFirst(2)) else {
+            return nil
+        }
+        if let badge = chapter?.scanlators?.first,
+           SumidokuMerged.isEnabled(sourceKey: sourceKey),
+           let link = SumidokuMerged.links(sourceKey: sourceKey, mangaId: mangaId)
+               .first(where: { $0.sourceName == badge }) {
+            return link.sourceId
+        }
+        let dto: SumidokuManga? = try? await helper.request(path: "api/v1/manga/\(mangaId)")
+        return dto?.sourceId
     }
 
     func getImageRequest(url: String, context: PageContext?) async throws -> URLRequest {

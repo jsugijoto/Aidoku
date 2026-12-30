@@ -88,10 +88,13 @@ struct SumidokuHelper: Sendable {
             throw SourceError.networkError
         }
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
-            if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
-                throw SourceError.message("NOT_LOGGED_IN")
-            }
-            throw SourceError.message("SERVER_ERROR_\(httpResponse.statusCode)")
+            // keep the server's own error message (captcha
+            // challenges arrive this way) instead of flattening
+            // everything to a status code
+            throw SourceError.message(SumidokuCaptcha.serverErrorMessage(
+                statusCode: httpResponse.statusCode,
+                body: data
+            ))
         }
         return data
     }
@@ -128,10 +131,23 @@ struct SumidokuHelper: Sendable {
             throw SourceError.networkError
         }
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
-            if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
-                throw SourceError.message("NOT_LOGGED_IN")
+            // drain a bounded slice of the error body so the
+            // server's message survives, same as requestData
+            var body = Data()
+            do {
+                for try await line in bytes.lines {
+                    body.append(Data(line.utf8))
+                    if body.count > 8192 {
+                        break
+                    }
+                }
+            } catch {
+                // fall through with whatever arrived
             }
-            throw SourceError.message("SERVER_ERROR_\(httpResponse.statusCode)")
+            throw SourceError.message(SumidokuCaptcha.serverErrorMessage(
+                statusCode: httpResponse.statusCode,
+                body: body
+            ))
         }
         return AsyncThrowingStream { continuation in
             let task = Task {
