@@ -97,9 +97,9 @@ class ZoomableCollectionView: ASDisplayNode {
                 return orig
             }
             lazy var origType = String(describing: type(of: orig))
-            if orig is DictionaryOverlayButton || orig is TranslationOverlayButton {
-                // overlay buttons inside cells; without this the scroll
-                // overlay swallows their touches and taps do nothing
+            if orig is DictionaryOverlayButton {
+                // overlay button inside cells; without this the scroll
+                // overlay swallows its touches and taps do nothing
                 return orig
             } else if orig is _ASDisplayView || orig is GIFImageView {
                 if lastHit.timeIntervalSinceNow <= -0.1 {

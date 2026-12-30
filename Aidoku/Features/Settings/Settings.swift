@@ -710,7 +710,7 @@ extension Settings {
         let usageText = AppSettings.translation.quotaSummaryText
         return [
             .init(value: .group(.init(
-                footer: "Shows a translate button on reader pages. Tap it to overlay translated text, tap again or tap the overlay to see the original.",
+                footer: "Tap the reader to show the bars, then use the translation menu in the top bar to translate a page or the whole chapter. Cached translations show automatically.",
                 items: [
                     .init(
                         key: AppSettings.translation.enable.key,
@@ -733,7 +733,7 @@ extension Settings {
                         key: AppSettings.translation.autoTranslateChapter.key,
                         title: "Auto-Translate Whole Chapter",
                         requires: AppSettings.translation.enable.key,
-                        value: .toggle(.init(subtitle: "Translate all pages when a chapter opens. Cached pages are free. Or long-press the translate button in the reader."))
+                        value: .toggle(.init(subtitle: "Translate all pages when a chapter opens. Cached pages are free. Or use Translate Chapter in the reader top bar."))
                     )
                 ]
             ))),

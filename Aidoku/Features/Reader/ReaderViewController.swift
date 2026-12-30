@@ -413,10 +413,6 @@ class ReaderViewController: BaseObservingViewController {
             let visible = self.reader is ReaderWebtoonViewController && UserDefaults.standard.bool(forKey: "Reader.autoScroll")
             self.updateAutoScrollButtonPosition(visible: visible, animated: true)
         }
-        // long-press on a page translate button
-        addObserver(forName: .translateChapterRequested) { [weak self] _ in
-            self?.translateChapter()
-        }
         addObserver(forName: AppSettings.translation.enable.key) { [weak self] _ in
             self?.updateTranslateChapterButton()
         }
@@ -666,24 +662,40 @@ extension ReaderViewController {
         present(vc, animated: true)
     }
 
-    /// Navbar translate button, shown when page translation is enabled.
-    /// Tap toggles translated pills on/off for the whole chapter;
-    /// long-press opens the menu (show/hide, translate chapter, cancel).
+    /// Navbar translation menu, shown when page translation is enabled.
+    /// This is the only translation chrome: tap the reader to show the
+    /// bars, then tap the bubble for translate page / show-hide /
+    /// translate chapter / cancel. Nothing floats over scrolling pages.
     func updateTranslateChapterButton() {
         var items = (navigationItem.rightBarButtonItems ?? []).filter {
             $0.accessibilityLabel != "Translate chapter"
                 && $0.accessibilityLabel != "Toggle translation"
+                && $0.accessibilityLabel != "Translation"
         }
         if AppSettings.translation.enable.get() {
             let showing = ChapterTranslationDisplay.isShowing
-            // deferred so menu state enables/disables with running/toggle state
+            // deferred so menu state reflects current page, cache, and
+            // whether a chapter translation is running
             let menu = UIMenu(children: [
                 UIDeferredMenuElement.uncached { [weak self] completion in
                     guard let self else {
                         completion([])
                         return
                     }
+                    let page = self.pages[safe: self.currentPage - 1]
+                    let pageCached = page.map {
+                        PageTranslationCache.get(
+                            pageIdentity: ChapterTranslationController.pageIdentity(for: $0)
+                        ) != nil
+                    } ?? false
                     completion([
+                        UIAction(
+                            title: pageCached ? "Show Page Translation" : "Translate Page",
+                            image: UIImage(systemName: "character.bubble"),
+                            attributes: page == nil || page?.isTextPage == true ? [.disabled] : []
+                        ) { [weak self] _ in
+                            self?.translateCurrentPage()
+                        },
                         UIAction(
                             title: ChapterTranslationDisplay.isShowing
                                 ? "Hide Translation" : "Show Translation",
@@ -694,7 +706,8 @@ extension ReaderViewController {
                         },
                         UIAction(
                             title: "Translate Chapter",
-                            image: UIImage(systemName: "character.bubble")
+                            image: UIImage(systemName: "doc.text"),
+                            attributes: self.chapterTranslator.isRunning ? [.disabled] : []
                         ) { [weak self] _ in
                             self?.translateChapter()
                         },
@@ -708,22 +721,16 @@ extension ReaderViewController {
                     ])
                 }
             ])
-            let button = UIButton(
-                type: .system,
-                primaryAction: UIAction { [weak self] _ in
-                    self?.toggleTranslationDisplay()
-                }
-            )
+            let button = UIButton(type: .system)
             button.setImage(
                 UIImage(systemName: showing ? "character.bubble.fill" : "character.bubble"),
                 for: .normal
             )
             button.menu = menu
-            // tap toggles, long-press shows the menu
-            button.showsMenuAsPrimaryAction = false
-            button.accessibilityLabel = "Toggle translation"
+            button.showsMenuAsPrimaryAction = true
+            button.accessibilityLabel = "Translation"
             let item = UIBarButtonItem(customView: button)
-            item.accessibilityLabel = "Toggle translation"
+            item.accessibilityLabel = "Translation"
             items.append(item)
         }
         navigationItem.rightBarButtonItems = items
@@ -732,6 +739,23 @@ extension ReaderViewController {
     func toggleTranslationDisplay() {
         ChapterTranslationDisplay.setShowing(!ChapterTranslationDisplay.isShowing)
         updateTranslateChapterButton()
+    }
+
+    /// Ask the overlay showing the current page to translate it (or
+    /// show its cached translation).
+    func translateCurrentPage() {
+        guard let page = pages[safe: currentPage - 1], !page.isTextPage else { return }
+        if !ChapterTranslationDisplay.isShowing {
+            ChapterTranslationDisplay.setShowing(true)
+            updateTranslateChapterButton()
+        }
+        NotificationCenter.default.post(
+            name: .translatePageRequested,
+            object: nil,
+            userInfo: [
+                "pageIdentity": ChapterTranslationController.pageIdentity(for: page)
+            ]
+        )
     }
 
     func translateChapter(confirmLarge: Bool = true) {

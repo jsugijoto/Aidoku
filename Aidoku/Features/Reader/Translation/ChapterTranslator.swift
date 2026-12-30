@@ -12,8 +12,9 @@ import UIKit
 extension Notification.Name {
     /// Posted when a chapter translation finishes a page; userInfo["pageIdentity"].
     static let chapterTranslationPageFinished = Notification.Name("ChapterTranslation.pageFinished")
-    /// Posted by the page translate button long-press.
-    static let translateChapterRequested = Notification.Name("ChapterTranslation.requested")
+    /// Posted by the reader navbar menu; userInfo["pageIdentity"].
+    /// The overlay showing that page translates it.
+    static let translatePageRequested = Notification.Name("ChapterTranslation.pageRequested")
     /// Posted when the navbar toggle shows/hides translation chapter-wide.
     static let translationDisplayChanged = Notification.Name("ChapterTranslation.displayChanged")
 }
