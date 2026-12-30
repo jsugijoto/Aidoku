@@ -70,6 +70,16 @@ struct HomeLinksView: View {
                                         ))
                                         return
                                     }
+                                    if urlString.hasPrefix("aidokuplus://sumidoku-new-chapters") {
+                                        let sourceKey = URLComponents(string: urlString)?
+                                            .queryItems?
+                                            .first(where: { $0.name == "sourceKey" })?
+                                            .value ?? source.key
+                                        path.present(SwiftUINavigationViewController(
+                                            rootView: SumidokuNewChaptersView(sourceKey: sourceKey)
+                                        ))
+                                        return
+                                    }
                                     if urlString.hasPrefix("aidokuplus://sumidoku-upcoming") {
                                         let sourceKey = URLComponents(string: urlString)?
                                             .queryItems?
@@ -118,6 +128,17 @@ struct HomeLinksView: View {
 
                     Divider().padding(.horizontal)
                 }
+            }
+        }
+        .task {
+            let isSumidoku = links.contains { link in
+                if case .url(let urlString)? = link.value {
+                    return urlString.hasPrefix("aidokuplus://sumidoku-new-chapters")
+                }
+                return false
+            }
+            if isSumidoku {
+                await SumidokuNewChapters.checkAndNotify(sourceKey: source.key)
             }
         }
     }

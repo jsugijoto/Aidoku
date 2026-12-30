@@ -552,6 +552,11 @@ actor SumidokuSourceRunner: Runner {
                         value: .url(SumidokuCategories.categoriesLinkURL(sourceKey: sourceKey))
                     ),
                     .init(
+                        title: "New Chapters",
+                        subtitle: "New since you last checked",
+                        value: .url(SumidokuNewChapters.newChaptersLinkURL(sourceKey: sourceKey))
+                    ),
+                    .init(
                         title: "Upcoming Chapters",
                         subtitle: "Expected release dates for library series",
                         value: .url(SumidokuUpcoming.upcomingLinkURL(sourceKey: sourceKey))
