@@ -345,7 +345,7 @@ enum SumidokuMerged {
     // run an operation with a deadline; on timeout return nil
     // and let the operation finish in the background (its side
     // effects, like saving discovered links, still land)
-    private static func withTimeout<T: Sendable>(
+    static func withTimeout<T: Sendable>(
         seconds: Double,
         operation: @escaping @Sendable () async -> T
     ) async -> T? {

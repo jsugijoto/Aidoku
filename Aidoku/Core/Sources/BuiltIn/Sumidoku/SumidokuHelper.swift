@@ -47,6 +47,9 @@ struct SumidokuHelper: Sendable {
             throw SourceError.message("INVALID_SERVER_URL")
         }
         var request = URLRequest(url: url)
+        // server-side source calls can hang for a full minute
+        // (comix waf); don't let one stall the app that long
+        request.timeoutInterval = 30
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {

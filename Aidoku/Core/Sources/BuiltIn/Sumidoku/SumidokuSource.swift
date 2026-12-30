@@ -59,6 +59,9 @@ actor SumidokuSourceRunner: Runner {
     // that source's own filters
     private var selectedSearchSource: String?
     var trackedSettings: [String: TrackedSetting] = [:]
+    // every screen asks for the source list; cache it briefly
+    // instead of a round trip per tab/search/settings open
+    private var sourcesCache: (key: String, at: Date, sources: [SumidokuServerSource])?
 
     init(sourceKey: String, name: String, server: String) {
         self.sourceKey = sourceKey
@@ -76,8 +79,13 @@ actor SumidokuSourceRunner: Runner {
     }
 
     func getServerSources() async throws -> [SumidokuServerSource] {
+        let cacheKey = "\(server)|\(hideAdult)|\(englishOnly)"
+        if let cached = sourcesCache, cached.key == cacheKey,
+           Date().timeIntervalSince(cached.at) < 60 {
+            return cached.sources
+        }
         let sources: [SumidokuServerSource] = try await helper.request(path: "api/v1/sources")
-        return sources.filter { source in
+        let visible = sources.filter { source in
             guard source.enabled ?? true else { return false }
             // primarily-nsfw sources (contentRating 2, e.g. toonily)
             // have no per-entry rating/tags to filter on, so hide
@@ -95,6 +103,8 @@ actor SumidokuSourceRunner: Runner {
             }
             return true
         }
+        sourcesCache = (cacheKey, Date(), visible)
+        return visible
     }
 
     private func visible(_ entries: [SumidokuManga]) -> [SumidokuManga] {
@@ -112,11 +122,41 @@ actor SumidokuSourceRunner: Runner {
         let isList: Bool
     }
 
+    // listings + filters per source change rarely, but every
+    // tab/home/settings open used to refetch both, sequentially,
+    // for every source. cache options for 10 minutes and fetch
+    // the two metadata calls in parallel on a miss
+    private static let optionsCache = OptionsCache()
+
+    final class OptionsCache: @unchecked Sendable {
+        private var cache: [Int: (at: Date, options: [ListingOption])] = [:]
+        private let lock = NSLock()
+
+        func get(_ sourceId: Int) -> [ListingOption]? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let hit = cache[sourceId],
+                  Date().timeIntervalSince(hit.at) < 600 else { return nil }
+            return hit.options
+        }
+
+        func set(_ sourceId: Int, _ options: [ListingOption]) {
+            lock.lock()
+            defer { lock.unlock() }
+            cache[sourceId] = (Date(), options)
+        }
+    }
+
     static func listingOptions(helper: SumidokuHelper, sourceId: Int) async -> [ListingOption] {
+        if let cached = optionsCache.get(sourceId) {
+            return cached
+        }
         var options: [ListingOption] = []
-        let listings: [SumidokuListing]? = try? await helper.request(
+        async let listingsTask: [SumidokuListing]? = try? await helper.request(
             path: "api/v1/sources/\(sourceId)/listings"
         )
+        async let filtersTask = cachedFilters(helper: helper, sourceId: sourceId)
+        let listings = await listingsTask
         for listing in listings ?? [] {
             options.append(.init(
                 id: listing.id,
@@ -124,9 +164,7 @@ actor SumidokuSourceRunner: Runner {
                 isList: listing.kind == "list"
             ))
         }
-        let filters: [SumidokuFilter]? = try? await helper.request(
-            path: "api/v1/sources/\(sourceId)/filters"
-        )
+        let filters = await filtersTask
         for filter in filters ?? [] where filter.type == "sort" {
             for (index, name) in (filter.options ?? []).enumerated() {
                 // relevance sorts are meaningless without a query, and
@@ -144,10 +182,77 @@ actor SumidokuSourceRunner: Runner {
                 ))
             }
         }
+        if !options.isEmpty {
+            optionsCache.set(sourceId, options)
+        }
         return options
     }
 
+    // shared filter metadata cache (adult exclusions, listing
+    // options, search filters all need the same doc)
+    static func cachedFilters(helper: SumidokuHelper, sourceId: Int) async -> [SumidokuFilter] {
+        if let cached = filterCache.get(sourceId) {
+            return cached
+        }
+        let filters: [SumidokuFilter] = (try? await helper.request(
+            path: "api/v1/sources/\(sourceId)/filters"
+        )) ?? []
+        if !filters.isEmpty {
+            filterCache.set(sourceId, filters)
+        }
+        return filters
+    }
+
+    // listing pages are server-side scrapes (webtoon latest is
+    // 600+ entries and seconds slow); cache each page briefly so
+    // home, tab and back-navigation don't rescrape it
+    private static let pageCache = PageCache()
+
+    final class PageCache: @unchecked Sendable {
+        private var cache: [String: (at: Date, page: SumidokuMangaPage)] = [:]
+        private let lock = NSLock()
+
+        func get(_ key: String) -> SumidokuMangaPage? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let hit = cache[key],
+                  Date().timeIntervalSince(hit.at) < 300 else { return nil }
+            return hit.page
+        }
+
+        func set(_ key: String, _ page: SumidokuMangaPage) {
+            lock.lock()
+            defer { lock.unlock() }
+            if cache.count > 64 {
+                cache.removeAll()
+            }
+            cache[key] = (Date(), page)
+        }
+    }
+
     static func fetchOptionPage(
+        helper: SumidokuHelper,
+        sourceId: String,
+        optionId: String,
+        page: Int,
+        hideAdult: Bool = false
+    ) async throws -> SumidokuMangaPage {
+        let cacheKey = "\(sourceId)|\(optionId)|\(page)|\(hideAdult)"
+        if let cached = pageCache.get(cacheKey) {
+            return cached
+        }
+        let result = try await fetchOptionPageUncached(
+            helper: helper,
+            sourceId: sourceId,
+            optionId: optionId,
+            page: page,
+            hideAdult: hideAdult
+        )
+        pageCache.set(cacheKey, result)
+        return result
+    }
+
+    private static func fetchOptionPageUncached(
         helper: SumidokuHelper,
         sourceId: String,
         optionId: String,
@@ -268,18 +373,24 @@ actor SumidokuSourceRunner: Runner {
                             })
                         )
                     ]
-                    let result: SumidokuMangaPage? = try? await Self.fetchOptionPage(
-                        helper: helper,
-                        sourceId: String(source.id),
-                        optionId: first.id,
-                        page: 1,
-                        hideAdult: hideAdult
-                    )
+                    // one slow source (webtoon scrape, comix waf)
+                    // must not hold the whole home tab hostage:
+                    // after 5s show filters only, the fetch keeps
+                    // running and fills the page cache for next time
+                    let result = await SumidokuMerged.withTimeout(seconds: 5) {
+                        try? await Self.fetchOptionPage(
+                            helper: helper,
+                            sourceId: String(source.id),
+                            optionId: first.id,
+                            page: 1,
+                            hideAdult: hideAdult
+                        )
+                    } ?? nil
                     if let result, !result.entries.isEmpty {
                         components.append(.init(
                             title: first.name,
                             value: .scroller(
-                                entries: result.entries
+                                entries: Array(result.entries.prefix(25))
                                     .filter { !hideAdult || !$0.isAdult }
                                     .map {
                                         $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl).intoLink()
@@ -360,13 +471,15 @@ actor SumidokuSourceRunner: Runner {
         await withTaskGroup(of: (Int, HomeComponent?).self) { [helper, sourceKey] taskGroup in
             for (index, option) in options.enumerated() {
                 taskGroup.addTask {
-                    let result: SumidokuMangaPage? = try? await Self.fetchOptionPage(
-                        helper: helper,
-                        sourceId: sourceId,
-                        optionId: option.id,
-                        page: 1,
-                        hideAdult: hideAdult
-                    )
+                    let result = await SumidokuMerged.withTimeout(seconds: 6) {
+                        try? await Self.fetchOptionPage(
+                            helper: helper,
+                            sourceId: sourceId,
+                            optionId: option.id,
+                            page: 1,
+                            hideAdult: hideAdult
+                        )
+                    } ?? nil
                     guard let result, !result.entries.isEmpty else {
                         return (index, nil)
                     }
@@ -374,7 +487,7 @@ actor SumidokuSourceRunner: Runner {
                     return (index, .init(
                         title: name,
                         value: .scroller(
-                            entries: result.entries
+                            entries: Array(result.entries.prefix(25))
                                 .filter { !hideAdult || !$0.isAdult }
                                 .map {
                                     $0.intoManga(sourceKey: sourceKey, baseUrl: baseUrl).intoLink()
@@ -428,9 +541,7 @@ actor SumidokuSourceRunner: Runner {
         else {
             return filters
         }
-        let serverFilters: [SumidokuFilter] = (try? await helper.request(
-            path: "api/v1/sources/\(selectedId)/filters"
-        )) ?? []
+        let serverFilters = await Self.cachedFilters(helper: helper, sourceId: selectedId)
         filters.append(contentsOf: serverFilters.compactMap { Self.intoFilter($0, sourceId: selectedId) })
         return filters
     }
@@ -630,19 +741,21 @@ actor SumidokuSourceRunner: Runner {
     private static let filterCache = FilterCache()
 
     final class FilterCache: @unchecked Sendable {
-        private var cache: [Int: [SumidokuFilter]] = [:]
+        private var cache: [Int: (at: Date, filters: [SumidokuFilter])] = [:]
         private let lock = NSLock()
 
         func get(_ sourceId: Int) -> [SumidokuFilter]? {
             lock.lock()
             defer { lock.unlock() }
-            return cache[sourceId]
+            guard let hit = cache[sourceId],
+                  Date().timeIntervalSince(hit.at) < 600 else { return nil }
+            return hit.filters
         }
 
         func set(_ sourceId: Int, _ filters: [SumidokuFilter]) {
             lock.lock()
             defer { lock.unlock() }
-            cache[sourceId] = filters
+            cache[sourceId] = (Date(), filters)
         }
     }
 
@@ -651,17 +764,7 @@ actor SumidokuSourceRunner: Runner {
         sourceId: Int,
         existing: [SumidokuFilterValue]
     ) async -> [SumidokuFilterValue] {
-        let serverFilters: [SumidokuFilter]
-        if let cached = filterCache.get(sourceId) {
-            serverFilters = cached
-        } else {
-            serverFilters = (try? await helper.request(
-                path: "api/v1/sources/\(sourceId)/filters"
-            )) ?? []
-            if !serverFilters.isEmpty {
-                filterCache.set(sourceId, serverFilters)
-            }
-        }
+        let serverFilters = await cachedFilters(helper: helper, sourceId: sourceId)
         var result = existing
         let adultNames: Set<String> = [
             "adult", "hentai", "pornographic", "erotica", "smut", "mature"
@@ -746,8 +849,19 @@ actor SumidokuSourceRunner: Runner {
         let baseUrl = try helper.getConfiguredServer()
         var manga = manga
 
-        if needsDetails {
-            let dto: SumidokuManga = try await helper.request(path: "api/v1/manga/\(mangaId)?refresh=1")
+        // details and chapters are independent server scrapes;
+        // run them together instead of back to back, and keep
+        // the dto around so merged chapters don't refetch it
+        async let detailsTask: SumidokuManga? = needsDetails
+            ? try await helper.request(path: "api/v1/manga/\(mangaId)?refresh=1")
+            : nil
+        async let chaptersTask: [SumidokuDuplicates.Chapter]? = needsChapters
+            ? try await helper.request(path: "api/v1/manga/\(mangaId)/chapters?refresh=1")
+            : nil
+        let detailsDto = try await detailsTask
+        let fetchedChapters = try await chaptersTask
+
+        if needsDetails, let dto = detailsDto {
             var inLibrary = dto.inLibrary ?? false
             let addOnOpen = UserDefaults.standard.object(forKey: "\(sourceKey).addToLibrary") as? Bool ?? true
             if addOnOpen && !inLibrary {
@@ -780,19 +894,18 @@ actor SumidokuSourceRunner: Runner {
             }
         }
 
-        if needsChapters {
-            let chapters: [SumidokuDuplicates.Chapter] = try await helper.request(
-                path: "api/v1/manga/\(mangaId)/chapters?refresh=1"
-            )
+        if needsChapters, let chapters = fetchedChapters {
             // duplicate extras hidden from the duplicates view
             let ignored = SumidokuDuplicates.ignoredChapterIds(sourceKey: sourceKey, mangaId: mangaId)
             let visibleChapters = chapters.filter { !ignored.contains($0.id) }
             if SumidokuMerged.isEnabled(sourceKey: sourceKey) {
                 // union chapters from exact-title copies on other
                 // sources; failures fall back to this source only
-                let dto: SumidokuManga? = try? await helper.request(
-                    path: "api/v1/manga/\(mangaId)"
-                )
+                let dto: SumidokuManga? = if let detailsDto {
+                    detailsDto
+                } else {
+                    try? await helper.request(path: "api/v1/manga/\(mangaId)")
+                }
                 let sources = (try? await getServerSources()) ?? []
                 let canonicalName = sources
                     .first { $0.id == dto?.sourceId }?.name ?? "This source"
@@ -1046,18 +1159,14 @@ actor SumidokuSourceRunner: Runner {
         ]
 
         // sumidoku's own settings: global server page plus a page
-        // per installed source, written back on change
-        if let serverPage = await globalSettingsPage() {
+        // per installed source, written back on change. fetched
+        // once, in parallel (this used to run twice, sequentially)
+        async let serverPageTask = globalSettingsPage()
+        async let sourcePagesTask = sourceSettingsPages()
+        if let serverPage = await serverPageTask {
             settings.append(serverPage)
         }
-        settings.append(contentsOf: await sourceSettingsPages())
-
-        // sumidoku's own settings: global server page plus a page
-        // per installed source, written back on change
-        if let serverPage = await globalSettingsPage() {
-            settings.append(serverPage)
-        }
-        settings.append(contentsOf: await sourceSettingsPages())
+        settings.append(contentsOf: await sourcePagesTask)
 
         let isLoggedIn = UserDefaults.standard.value(forKey: "\(sourceKey).login") != nil
         var shouldShowLogin = isLoggedIn
