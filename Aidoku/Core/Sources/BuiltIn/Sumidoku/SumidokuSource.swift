@@ -84,6 +84,19 @@ actor SumidokuSourceRunner: Runner {
            Date().timeIntervalSince(cached.at) < 60 {
             return cached.sources
         }
+        if sourcesCache == nil,
+           let disk: (age: TimeInterval, value: [SumidokuServerSource]) =
+               Self.diskGet("sources.\(cacheKey)"),
+           disk.age < 86400 {
+            sourcesCache = (cacheKey, Date(timeIntervalSinceNow: -disk.age), disk.value)
+            // refresh in background for next time
+            Task { _ = try? await self.refreshServerSources(cacheKey: cacheKey) }
+            return disk.value
+        }
+        return try await refreshServerSources(cacheKey: cacheKey)
+    }
+
+    private func refreshServerSources(cacheKey: String) async throws -> [SumidokuServerSource] {
         let sources: [SumidokuServerSource] = try await helper.request(path: "api/v1/sources")
         let visible = sources.filter { source in
             guard source.enabled ?? true else { return false }
@@ -104,6 +117,7 @@ actor SumidokuSourceRunner: Runner {
             return true
         }
         sourcesCache = (cacheKey, Date(), visible)
+        Self.diskSet("sources.\(cacheKey)", visible)
         return visible
     }
 
@@ -112,11 +126,35 @@ actor SumidokuSourceRunner: Runner {
         return entries.filter { !$0.isAdult }
     }
 
+    // persistent stale-while-revalidate cache: home/tabs render
+    // instantly from disk on relaunch, fresh data lands in the
+    // background for the next open. server scrapes are the slow
+    // part, so never block first paint on them when we have a
+    // recent-enough copy
+    struct DiskCached<T: Codable>: Codable {
+        let at: Double
+        let value: T
+    }
+
+    static func diskGet<T: Codable>(_ key: String) -> (age: TimeInterval, value: T)? {
+        guard let data = UserDefaults.standard.data(forKey: "sumidokuCache.\(key)"),
+              let cached = try? JSONDecoder().decode(DiskCached<T>.self, from: data)
+        else { return nil }
+        return (Date().timeIntervalSince1970 - cached.at, cached.value)
+    }
+
+    static func diskSet<T: Codable>(_ key: String, _ value: T) {
+        let cached = DiskCached(at: Date().timeIntervalSince1970, value: value)
+        if let data = try? JSONEncoder().encode(cached) {
+            UserDefaults.standard.set(data, forKey: "sumidokuCache.\(key)")
+        }
+    }
+
 
     // a browse option for a server source: either a real listing, or
     // a sort order served through search (for sources with one or no
     // listings, like asura, weeb central and toonily)
-    struct ListingOption: Sendable {
+    struct ListingOption: Codable, Sendable {
         let id: String // listing id, or "sort:<filterId>:<index>"
         let name: String
         let isList: Bool
@@ -151,6 +189,19 @@ actor SumidokuSourceRunner: Runner {
         if let cached = optionsCache.get(sourceId) {
             return cached
         }
+        if let disk: (age: TimeInterval, value: [ListingOption]) =
+            diskGet("options.\(sourceId)"), disk.age < 86400 {
+            optionsCache.set(sourceId, disk.value)
+            Task { _ = await fetchListingOptions(helper: helper, sourceId: sourceId) }
+            return disk.value
+        }
+        return await fetchListingOptions(helper: helper, sourceId: sourceId)
+    }
+
+    private static func fetchListingOptions(
+        helper: SumidokuHelper,
+        sourceId: Int
+    ) async -> [ListingOption] {
         var options: [ListingOption] = []
         async let listingsTask: [SumidokuListing]? = try? await helper.request(
             path: "api/v1/sources/\(sourceId)/listings"
@@ -184,6 +235,7 @@ actor SumidokuSourceRunner: Runner {
         }
         if !options.isEmpty {
             optionsCache.set(sourceId, options)
+            diskSet("options.\(sourceId)", options)
         }
         return options
     }
@@ -241,6 +293,32 @@ actor SumidokuSourceRunner: Runner {
         if let cached = pageCache.get(cacheKey) {
             return cached
         }
+        if let disk: (age: TimeInterval, value: SumidokuMangaPage) =
+            diskGet("page.\(cacheKey)"), disk.age < 86400 {
+            pageCache.set(cacheKey, disk.value)
+            // stale copy renders now, scrape refreshes behind it
+            Task {
+                _ = try? await refreshOptionPage(
+                    helper: helper, sourceId: sourceId, optionId: optionId,
+                    page: page, hideAdult: hideAdult, cacheKey: cacheKey
+                )
+            }
+            return disk.value
+        }
+        return try await refreshOptionPage(
+            helper: helper, sourceId: sourceId, optionId: optionId,
+            page: page, hideAdult: hideAdult, cacheKey: cacheKey
+        )
+    }
+
+    private static func refreshOptionPage(
+        helper: SumidokuHelper,
+        sourceId: String,
+        optionId: String,
+        page: Int,
+        hideAdult: Bool,
+        cacheKey: String
+    ) async throws -> SumidokuMangaPage {
         let result = try await fetchOptionPageUncached(
             helper: helper,
             sourceId: sourceId,
@@ -249,6 +327,12 @@ actor SumidokuSourceRunner: Runner {
             hideAdult: hideAdult
         )
         pageCache.set(cacheKey, result)
+        // disk copy capped: webtoon listings are 600+ entries,
+        // the full page stays in memory, disk keeps a preview
+        diskSet("page.\(cacheKey)", SumidokuMangaPage(
+            entries: Array(result.entries.prefix(100)),
+            hasNextPage: result.hasNextPage
+        ))
         return result
     }
 
@@ -317,6 +401,26 @@ actor SumidokuSourceRunner: Runner {
             }
             for await (index, listing) in taskGroup {
                 listings[index] = listing
+            }
+        }
+        // warm the home/tab first pages in the background so
+        // opening the source isn't the first scrape
+        let hideAdult = hideAdult
+        Task.detached { [helper] in
+            await withTaskGroup(of: Void.self) { group in
+                for source in sources {
+                    group.addTask {
+                        let options = await Self.listingOptions(helper: helper, sourceId: source.id)
+                        guard let first = options.first else { return }
+                        _ = try? await Self.fetchOptionPage(
+                            helper: helper,
+                            sourceId: String(source.id),
+                            optionId: first.id,
+                            page: 1,
+                            hideAdult: hideAdult
+                        )
+                    }
+                }
             }
         }
         // sources with the most browse options first, so the listing
@@ -852,11 +956,27 @@ actor SumidokuSourceRunner: Runner {
         // details and chapters are independent server scrapes;
         // run them together instead of back to back, and keep
         // the dto around so merged chapters don't refetch it
+        // known series: server db copy renders immediately, a
+        // background refresh warms the server for next open
+        // (library update checks already run every 6h server
+        // side). brand-new series still force a scrape, their
+        // chapter list may not exist server-side yet
+        let knownSeries = manga.key.hasPrefix("m:")
+        let refreshSuffix = knownSeries ? "" : "?refresh=1"
+        if knownSeries && (needsDetails || needsChapters) {
+            let helper = helper
+            Task.detached {
+                _ = try? await helper.requestData(
+                    path: "api/v1/manga/\(mangaId)/chapters?refresh=1",
+                    method: "GET", body: Optional<SumidokuHelper.EmptyBody>.none
+                )
+            }
+        }
         async let detailsTask: SumidokuManga? = needsDetails
-            ? try await helper.request(path: "api/v1/manga/\(mangaId)?refresh=1")
+            ? try await helper.request(path: "api/v1/manga/\(mangaId)\(refreshSuffix)")
             : nil
         async let chaptersTask: [SumidokuDuplicates.Chapter]? = needsChapters
-            ? try await helper.request(path: "api/v1/manga/\(mangaId)/chapters?refresh=1")
+            ? try await helper.request(path: "api/v1/manga/\(mangaId)/chapters\(refreshSuffix)")
             : nil
         let detailsDto = try await detailsTask
         let fetchedChapters = try await chaptersTask

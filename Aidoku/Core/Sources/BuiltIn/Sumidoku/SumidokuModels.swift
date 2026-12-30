@@ -6,7 +6,7 @@
 import AidokuRunner
 import Foundation
 
-struct SumidokuServerSource: Decodable, Sendable {
+struct SumidokuServerSource: Codable, Sendable {
     let id: Int
     let name: String
     let languages: [String]?
@@ -163,7 +163,7 @@ enum SumidokuFilterValue: Encodable, Sendable {
     private struct RangeValue: Encodable { let id: String; let from: Float?; let to: Float? }
 }
 
-struct SumidokuMangaPage: Decodable, Sendable {
+struct SumidokuMangaPage: Codable, Sendable {
     let entries: [SumidokuManga]
     let hasNextPage: Bool?
 }
@@ -189,7 +189,7 @@ struct SumidokuLoginResponse: Decodable, Sendable {
     let token: String
 }
 
-struct SumidokuManga: Decodable, Sendable {
+struct SumidokuManga: Codable, Sendable {
     let id: Int?
     let sourceId: Int?
     let inLibrary: Bool?

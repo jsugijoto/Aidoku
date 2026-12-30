@@ -28,6 +28,17 @@ struct SumidokuHelper: Sendable {
         try await request(path: path, method: "GET", body: Optional<EmptyBody>.none)
     }
 
+    func request<T: Decodable & Sendable>(path: String, timeout: TimeInterval) async throws -> T {
+        let data = try await requestData(
+            path: path, method: "GET", body: Optional<EmptyBody>.none, timeout: timeout
+        )
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw SourceError.message("INVALID_RESPONSE")
+        }
+    }
+
     func request<T: Decodable & Sendable, U: Encodable & Sendable>(
         path: String,
         method: String,
@@ -42,14 +53,19 @@ struct SumidokuHelper: Sendable {
     }
 
     @discardableResult
-    func requestData<U: Encodable & Sendable>(path: String, method: String, body: U?) async throws -> Data {
+    func requestData<U: Encodable & Sendable>(
+        path: String,
+        method: String,
+        body: U?,
+        timeout: TimeInterval = 30
+    ) async throws -> Data {
         guard let url = URL(string: path, relativeTo: try getConfiguredServer()) else {
             throw SourceError.message("INVALID_SERVER_URL")
         }
         var request = URLRequest(url: url)
         // server-side source calls can hang for a full minute
         // (comix waf); don't let one stall the app that long
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
